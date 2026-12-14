@@ -48,7 +48,13 @@ function extractReturnedFilecode(res) {
     return res.result.trim()
   }
   if (Array.isArray(res.result) && res.result[0]) {
-    return res.result[0].filecode || res.result[0].file_code || res.result[0].code || res.result[0].id || ''
+    return (
+      res.result[0].filecode ||
+      res.result[0].file_code ||
+      res.result[0].code ||
+      res.result[0].id ||
+      ''
+    )
   }
   if (Array.isArray(res.files) && res.files[0]) {
     return res.files[0].filecode || res.files[0].file_code || res.files[0].code || ''
@@ -287,23 +293,11 @@ async function getActiveDomain(hostType) {
 }
 
 async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitle, fldId) {
-  // Skip relay for HLS playlists
   if (targetMediaUrl.toLowerCase().includes('.m3u8')) {
-    return null
+    return { error: 'HLS .m3u8 skipped for binary relay' }
   }
 
-  const MAX_BYTES = 45 * 1024 * 1024 // 45MB safe serverless limit
-  const headRes = await fetch(targetMediaUrl, {
-    method: 'HEAD',
-    headers: { 'User-Agent': 'Mozilla/5.0' },
-    cache: 'no-store',
-  }).catch(() => null)
-
-  const contentLen = Number(headRes?.headers?.get('content-length') || 0)
-  if (contentLen > MAX_BYTES) {
-    return null // Too large for relay, use remote /upload/url instead
-  }
-
+  const MAX_BYTES = 45 * 1024 * 1024
   const serverInfo = await fetch(
     `${baseUrl}/upload/server?api_key=${encodeURIComponent(apiKey)}`,
     { cache: 'no-store' }
@@ -311,10 +305,12 @@ async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitl
 
   const uploadServer =
     serverInfo?.result?.upload_server ||
+    serverInfo?.result?.url ||
+    serverInfo?.upload_server ||
     (typeof serverInfo?.result === 'string' ? serverInfo.result : '')
 
   if (!uploadServer) {
-    return null
+    return { error: 'No upload_server returned', serverInfo }
   }
 
   const mediaRes = await fetch(targetMediaUrl, {
@@ -323,12 +319,12 @@ async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitl
   })
 
   if (!mediaRes.ok) {
-    return null
+    return { error: `Failed to download source (${mediaRes.status})` }
   }
 
   const arrayBuffer = await mediaRes.arrayBuffer()
   if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_BYTES) {
-    return null
+    return { error: `File size ${arrayBuffer.byteLength} bytes out of relay bounds` }
   }
 
   const formData = new FormData()
@@ -340,13 +336,20 @@ async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitl
   const filename = sanitizeFilename(finalTitle)
   formData.append('file', new Blob([arrayBuffer], { type: 'video/mp4' }), filename)
 
-  const uploadJson = await fetch(uploadServer, {
+  const postRes = await fetch(uploadServer, {
     method: 'POST',
     body: formData,
-  }).then((r) => r.json())
+  })
+  const rawText = await postRes.text()
+  let uploadJson = null
+  try {
+    uploadJson = JSON.parse(rawText)
+  } catch {
+    return { error: `Relay upload server HTTP ${postRes.status}`, rawText: rawText.slice(0, 300) }
+  }
 
   const code = extractReturnedFilecode(uploadJson)
-  return { filecode: code, raw: uploadJson }
+  return { filecode: code, raw: uploadJson, error: code ? null : 'No filecode in relay response' }
 }
 
 // STATUS POLLING + POST-UPLOAD RENAME/MOVE
@@ -420,26 +423,45 @@ export async function GET(request) {
         fetch(`${baseUrl}/encoding/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => null),
-        needsRename
-          ? fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
-              .then((r) => r.json())
-              .catch(() => null)
-          : Promise.resolve(null),
+        fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
       ])
 
-      const remItem = Array.isArray(remRes?.result) ? remRes.result[0] : remRes?.result
-      const encItem = Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result
-      const progress = Number(encItem?.progress || remItem?.progress || 0)
-      const statusText = encItem?.status || remItem?.status || 'queued'
-      const ready =
-        progress >= 100 ||
-        String(statusText).toLowerCase() === 'finished' ||
-        String(statusText).toLowerCase() === 'completed' ||
-        String(statusText).toLowerCase() === 'ready'
+      const remOk = remRes?.status === 200
+      const encOk = encRes?.status === 200
+      const infoOk = infoRes?.status === 200
 
-      // Once file exists in file/info (or is ready), enforce rename & folder move
+      const remItem = remOk ? (Array.isArray(remRes?.result) ? remRes.result[0] : remRes?.result) : null
+      const encItem = encOk ? (Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result) : null
+      const infoItem = infoOk ? (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result) : null
+
+      const fileExists = Boolean(infoItem && (infoItem.file_code || infoItem.filecode || infoItem.file_title))
+
+      const remStatus = String(remItem?.status || '').toLowerCase()
+      const encStatus = String(encItem?.status || '').toLowerCase()
+
+      const progress = Number(
+        (encOk && encItem?.progress) ||
+        (remOk && remItem?.progress) ||
+        (fileExists ? 100 : 0)
+      )
+
+      const statusText =
+        (encOk && encItem?.status && encStatus !== 'error' ? encItem.status : '') ||
+        (remOk && remItem?.status ? remItem.status : '') ||
+        (fileExists ? 'ready' : 'downloading')
+
+      const ready =
+        fileExists ||
+        progress >= 100 ||
+        encStatus === 'finished' ||
+        encStatus === 'completed' ||
+        encStatus === 'ready' ||
+        remStatus === 'finished' ||
+        remStatus === 'completed'
+
       let renamed = false
-      const fileExists = Boolean(infoRes?.result && (Array.isArray(infoRes.result) ? infoRes.result[0] : infoRes.result.file_code || infoRes.result.filecode))
       if (needsRename && title && title !== 'Remote Video' && (fileExists || ready)) {
         const editRes = await fetch(
           `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
@@ -448,6 +470,15 @@ export async function GET(request) {
 
         if (editRes?.status === 200 || editRes?.msg === 'OK') {
           renamed = true
+        } else {
+          // Fallback to /file/rename
+          const renRes = await fetch(
+            `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+            { cache: 'no-store' }
+          ).then((r) => r.json()).catch(() => null)
+          if (renRes?.status === 200 || renRes?.msg === 'OK') {
+            renamed = true
+          }
         }
 
         if (fldId && fldId !== '0') {
@@ -458,7 +489,13 @@ export async function GET(request) {
         }
       }
 
-      return NextResponse.json({ success: true, progress: ready ? 100 : progress, status: statusText, ready, renamed })
+      return NextResponse.json({
+        success: true,
+        progress: ready ? 100 : progress,
+        status: statusText,
+        ready,
+        renamed,
+      })
     }
 
     // LuluStream
@@ -509,29 +546,28 @@ export async function POST(request) {
 
     let uploadRes = null
     let filecode = ''
+    let relayDebug = null
 
     if (hostType === 'vidara') {
-      // 1. Try Server Relay Upload first (fixes X.com/CDN blocks, ensures filecode + filename)
+      // 1. Server Relay Upload
       try {
         const relayResult = await uploadToVidaraViaRelay(baseUrl, key, targetMediaUrl, finalTitle, fldId)
+        relayDebug = relayResult
         if (relayResult?.filecode) {
           filecode = relayResult.filecode
           uploadRes = relayResult.raw
         }
       } catch (e) {
-        console.error('Vidara Relay fallback to /upload/url:', e)
+        relayDebug = { exception: e.message }
       }
 
-      // 2. Fallback to remote /upload/url if > 45MB or relay skipped
+      // 2. Fallback to official /upload/url (only api_key & url, no fld_id!)
       if (!filecode) {
-        const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
-          fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
-        }`
+        const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
         uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
         filecode = extractReturnedFilecode(uploadRes)
       }
 
-      // 3. Enforce rename & move to selected folder
       if (filecode) {
         if (finalTitle && finalTitle !== 'Remote Video') {
           await fetch(
@@ -547,13 +583,14 @@ export async function POST(request) {
         }
       }
     } else if (hostType === 'byse') {
-      const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}&title=${encodeURIComponent(finalTitle)}&file_title=${encodeURIComponent(finalTitle)}${
+      // Clean /remote/add (matching Test 1 that worked!)
+      const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
     } else {
-      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}&title=${encodeURIComponent(finalTitle)}${
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
@@ -567,7 +604,7 @@ export async function POST(request) {
             uploadRes?.msg && uploadRes.msg !== 'OK'
               ? uploadRes.msg
               : uploadRes?.message || uploadRes?.error || 'Host did not return a filecode',
-          raw: uploadRes,
+          debug: { relayDebug, urlUploadRes: uploadRes },
         },
         { status: 400 }
       )

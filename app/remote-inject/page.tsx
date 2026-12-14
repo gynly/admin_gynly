@@ -48,6 +48,7 @@ interface InjectJob {
   hostStatusText?: string
   renamed?: boolean
   error?: string
+  debugText?: string
   published?: boolean
 }
 
@@ -244,7 +245,22 @@ export default function RemoteInjectPage() {
           })
 
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'Injection failed')
+          if (!res.ok) {
+            const debugStr = data.debug ? JSON.stringify(data.debug) : undefined
+            setJobs((prev) =>
+              prev.map((item) =>
+                item.jobId === jobId
+                  ? {
+                      ...item,
+                      status: 'error',
+                      error: data.error || 'Injection failed',
+                      debugText: debugStr,
+                    }
+                  : item
+              )
+            )
+            continue
+          }
 
           setJobs((prev) =>
             prev.map((item) =>
@@ -589,6 +605,11 @@ export default function RemoteInjectPage() {
                       <p className="text-[10px] font-mono text-slate-400 truncate">
                         {job.embedUrl || job.sourceUrl}
                       </p>
+                      {job.debugText && (
+                        <p className="text-[10px] font-mono text-red-500 bg-red-50 border border-red-100 rounded p-1.5 mt-1 break-all">
+                          {job.debugText}
+                        </p>
+                      )}
                     </div>
 
                     {job.embedUrl && (
