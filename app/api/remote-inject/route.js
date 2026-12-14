@@ -27,13 +27,23 @@ function isSafePublicUrl(rawUrl) {
   }
 }
 
-function sanitizeFilename(name) {
-  const cleaned = (name || 'video')
-    .replace(/[^\w\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '_')
-    .slice(0, 80)
-  return `${cleaned || 'video'}.mp4`
+function cleanFilecode(val) {
+  if (!val) return ''
+  let s = String(val).trim().split('?')[0]
+  // Handle accidentally nested URLs like https://a.com/e/https://b.com/e/CODE
+  const lastHttp = s.lastIndexOf('http')
+  if (lastHttp > 0) {
+    s = s.slice(lastHttp)
+  }
+  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
+  if (match?.[1] && !match[1].startsWith('http')) {
+    return match[1]
+  }
+  if (s.startsWith('http')) {
+    const parts = s.split('/').filter(Boolean)
+    return parts[parts.length - 1] || ''
+  }
+  return s
 }
 
 function formatDuration(raw, isVidara = false) {
@@ -55,11 +65,11 @@ function formatDuration(raw, isVidara = false) {
 
 function extractReturnedFilecode(res) {
   if (!res) return ''
-  if (typeof res.result === 'string' && res.result.length >= 5 && !res.result.startsWith('http')) {
-    return res.result.trim()
+  if (typeof res.result === 'string' && res.result.length >= 5) {
+    return cleanFilecode(res.result)
   }
-  if (typeof res.data === 'string' && res.data.length >= 5 && !res.data.startsWith('http')) {
-    return res.data.trim()
+  if (typeof res.data === 'string' && res.data.length >= 5) {
+    return cleanFilecode(res.data)
   }
 
   const candidates = [
@@ -71,9 +81,10 @@ function extractReturnedFilecode(res) {
 
   for (const obj of candidates) {
     if (!obj || typeof obj !== 'object') continue
-    const code = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.id
-    if (code && String(code).length >= 5) {
-      return String(code).trim()
+    const rawVal = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.id || obj.link
+    const cleaned = cleanFilecode(rawVal)
+    if (cleaned && cleaned.length >= 5) {
+      return cleaned
     }
   }
   return ''
@@ -301,7 +312,7 @@ async function resolveMediaUrl(inputUrl) {
     throw new Error('Could not extract video from Streamable link.')
   }
 
-  // 6. Generic Webpage OpenGraph / HTML5 Video Scraper
+  // 6. Generic Webpage Scraper
   const pageRes = await fetch(cleanUrl, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
@@ -354,15 +365,26 @@ async function getActiveDomain(hostType) {
 }
 
 function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
-  const cleanDomain = (embedDomain || (hostType === 'vidara' ? 'https://vidara.so' : hostType === 'byse' ? 'https://byse.sx' : 'https://lulustream.com')).replace(/\/+$/, '')
+  const pureCode = cleanFilecode(filecode)
+  const fallbackDom =
+    hostType === 'vidara'
+      ? 'https://vidara.so'
+      : hostType === 'byse'
+      ? 'https://byse.sx'
+      : 'https://lulustream.com'
+  const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
 
-  // Preserve Byse's /e/CODE/slug path if /file/info provides embed_url/link
   if (infoObj) {
     const rawHostUrl = infoObj.embed_url || infoObj.player_url || infoObj.link || ''
     if (rawHostUrl) {
       try {
         const parsed = new URL(rawHostUrl)
-        if (parsed.pathname && parsed.pathname.includes(filecode)) {
+        if (
+          parsed.pathname &&
+          pureCode &&
+          parsed.pathname.includes(pureCode) &&
+          !parsed.pathname.includes('http')
+        ) {
           return `${cleanDomain}${parsed.pathname}`
         }
       } catch {
@@ -370,87 +392,16 @@ function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
       }
     }
   }
-  return `${cleanDomain}/e/${filecode}`
+  return `${cleanDomain}/e/${pureCode}`
 }
 
-async function uploadToHostViaRelay(hostType, baseUrl, apiKey, targetMediaUrl, finalTitle, fldId) {
-  if (targetMediaUrl.toLowerCase().includes('.m3u8')) {
-    return { error: 'HLS .m3u8 skipped for binary relay' }
-  }
-
-  const MAX_BYTES = 45 * 1024 * 1024
-  const serverUrlEndpoint =
-    hostType === 'vidara'
-      ? `${baseUrl}/upload/server?api_key=${encodeURIComponent(apiKey)}`
-      : `${baseUrl}/upload/server?key=${encodeURIComponent(apiKey)}`
-
-  const serverInfo = await fetch(serverUrlEndpoint, { cache: 'no-store' })
-    .then((r) => r.json())
-    .catch(() => null)
-
-  const uploadServer =
-    serverInfo?.data?.upload_server ||
-    serverInfo?.result?.upload_server ||
-    serverInfo?.data?.url ||
-    serverInfo?.result?.url ||
-    serverInfo?.upload_server ||
-    (typeof serverInfo?.result === 'string' ? serverInfo.result : '') ||
-    (typeof serverInfo?.data === 'string' ? serverInfo.data : '')
-
-  if (!uploadServer) {
-    return { error: 'No upload_server returned', serverInfo }
-  }
-
-  const mediaRes = await fetch(targetMediaUrl, {
-    headers: { 'User-Agent': 'Mozilla/5.0' },
-    cache: 'no-store',
-  })
-
-  if (!mediaRes.ok) {
-    return { error: `Source download failed (HTTP ${mediaRes.status})` }
-  }
-
-  const ctype = (mediaRes.headers.get('content-type') || '').toLowerCase()
-  if (ctype.includes('text/html')) {
-    return { error: 'Resolved source returned HTML instead of video file' }
-  }
-
-  const arrayBuffer = await mediaRes.arrayBuffer()
-  if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_BYTES) {
-    return { error: `File size (${arrayBuffer.byteLength} bytes) out of 45MB relay limit` }
-  }
-
-  const formData = new FormData()
-  formData.append('key', apiKey)
-  formData.append('api_key', apiKey)
-  if (fldId && fldId !== '0') {
-    formData.append('fld_id', String(fldId))
-  }
-  const filename = sanitizeFilename(finalTitle)
-  formData.append('file', new Blob([arrayBuffer], { type: 'video/mp4' }), filename)
-
-  const postRes = await fetch(uploadServer, {
-    method: 'POST',
-    body: formData,
-  })
-  const rawText = await postRes.text()
-  let uploadJson = null
-  try {
-    uploadJson = JSON.parse(rawText)
-  } catch {
-    return { error: `Relay server HTTP ${postRes.status}`, rawText: rawText.slice(0, 300) }
-  }
-
-  const code = extractReturnedFilecode(uploadJson)
-  return { filecode: code, raw: uploadJson, error: code ? null : 'No filecode in relay response' }
-}
-
-// STATUS POLLING + METADATA REFRESH (Clean Vidara Thumbnail, Byse Slug, Rename/Move)
+// STATUS POLLING + POST-UPLOAD RENAME / MOVE / THUMBNAIL SYNC (0 MB Vercel Video Traffic)
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
     const apiId = searchParams.get('apiId')
-    const filecode = searchParams.get('filecode')
+    const rawCode = searchParams.get('filecode')
+    const filecode = cleanFilecode(rawCode)
     const title = searchParams.get('title') || ''
     const fldId = searchParams.get('fldId') || '0'
     const needsRename = searchParams.get('needsRename') === '1'
@@ -497,7 +448,7 @@ export async function GET(request) {
         (hasSize && (statusRes?.result?.encodings === null || statusRes?.data?.encodings === null))
 
       let renamed = false
-      if (needsRename && title && title !== 'Remote Video') {
+      if (needsRename && title && title !== 'Remote Video' && (hasSize || ready)) {
         const renRes = await fetch(
           `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
           { cache: 'no-store' }
@@ -642,7 +593,7 @@ export async function GET(request) {
   }
 }
 
-// INJECT / REMOTE UPLOAD ENDPOINT
+// DIRECT HOST REMOTE UPLOAD (0 MB Vercel Video Traffic!)
 export async function POST(request) {
   try {
     const body = await request.json()
@@ -673,67 +624,38 @@ export async function POST(request) {
 
     let uploadRes = null
     let filecode = ''
-    let relayDebug = null
 
-    if (hostType === 'vidara' || hostType === 'byse') {
-      try {
-        const relayResult = await uploadToHostViaRelay(hostType, baseUrl, key, targetMediaUrl, finalTitle, fldId)
-        relayDebug = relayResult
-        if (relayResult?.filecode) {
-          filecode = relayResult.filecode
-          uploadRes = relayResult.raw
+    if (hostType === 'vidara') {
+      const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      filecode = extractReturnedFilecode(uploadRes)
+
+      if (filecode) {
+        if (finalTitle && finalTitle !== 'Remote Video') {
+          await fetch(
+            `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(finalTitle)}`,
+            { cache: 'no-store' }
+          ).catch(() => {})
         }
-      } catch (e) {
-        relayDebug = { exception: e.message }
+        if (fldId && fldId !== '0') {
+          await fetch(
+            `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+            { cache: 'no-store' }
+          ).catch(() => {})
+        }
       }
-    }
-
-    if (!filecode) {
-      if (hostType === 'vidara') {
-        const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
-        uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-        filecode = extractReturnedFilecode(uploadRes)
-      } else if (hostType === 'byse') {
-        const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
-          fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
-        }`
-        uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-        filecode = extractReturnedFilecode(uploadRes)
-      } else {
-        const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
-          fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
-        }`
-        uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-        filecode = extractReturnedFilecode(uploadRes)
-      }
-    }
-
-    if (filecode && hostType === 'vidara') {
-      if (finalTitle && finalTitle !== 'Remote Video') {
-        await fetch(
-          `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(finalTitle)}`,
-          { cache: 'no-store' }
-        ).catch(() => {})
-      }
-      if (fldId && fldId !== '0') {
-        await fetch(
-          `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
-          { cache: 'no-store' }
-        ).catch(() => {})
-      }
-    } else if (filecode && hostType === 'byse') {
-      if (finalTitle && finalTitle !== 'Remote Video') {
-        await fetch(
-          `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(finalTitle)}&title=${encodeURIComponent(finalTitle)}`,
-          { cache: 'no-store' }
-        ).catch(() => {})
-      }
-      if (fldId && fldId !== '0') {
-        await fetch(
-          `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
-          { cache: 'no-store' }
-        ).catch(() => {})
-      }
+    } else if (hostType === 'byse') {
+      const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+      }`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      filecode = extractReturnedFilecode(uploadRes)
+    } else {
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+      }`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      filecode = extractReturnedFilecode(uploadRes)
     }
 
     if (!filecode) {
@@ -743,7 +665,7 @@ export async function POST(request) {
             uploadRes?.msg && uploadRes.msg !== 'OK'
               ? uploadRes.msg
               : uploadRes?.message || uploadRes?.error || 'Host did not return a filecode',
-          debug: { resolvedUrl: targetMediaUrl, relayDebug, urlUploadRes: uploadRes },
+          debug: { resolvedUrl: targetMediaUrl, urlUploadRes: uploadRes },
         },
         { status: 400 }
       )
