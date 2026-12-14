@@ -38,6 +38,7 @@ interface InjectJob {
   hostLabel: string
   hostType: string
   sourceUrl: string
+  fldId: string
   status: 'injecting' | 'processing' | 'ready' | 'error'
   filecode?: string
   embedUrl?: string
@@ -45,6 +46,7 @@ interface InjectJob {
   thumbnail?: string
   progress?: number
   hostStatusText?: string
+  renamed?: boolean
   error?: string
   published?: boolean
 }
@@ -60,7 +62,6 @@ export default function RemoteInjectPage() {
   const [selectedFolderByApi, setSelectedFolderByApi] = useState<Record<number, string>>({})
   const [openDropdownApiId, setOpenDropdownApiId] = useState<number | null>(null)
 
-  // Create Folder Modal State
   const [folderModalApi, setFolderModalApi] = useState<HostApiItem | null>(null)
   const [newFolderName, setNewFolderName] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)
@@ -90,7 +91,6 @@ export default function RemoteInjectPage() {
       .catch(() => {})
   }, [])
 
-  // Close open folder dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement
@@ -157,19 +157,24 @@ export default function RemoteInjectPage() {
     setCreatingFolder(false)
   }
 
-  // Live Status Polling every 4s for processing jobs
+  // Live Status Polling + Post-Upload Rename Enforcement
   useEffect(() => {
     const activeJobs = jobs.filter(
-      (j) => j.status === 'processing' && j.filecode
+      (j) => (j.status === 'processing' || (j.status === 'ready' && !j.renamed)) && j.filecode
     )
     if (activeJobs.length === 0) return
 
     const timer = setInterval(async () => {
       for (const job of activeJobs) {
         try {
-          const res = await fetch(
-            `/api/remote-inject?apiId=${job.apiId}&filecode=${encodeURIComponent(job.filecode || '')}`
-          )
+          const params = new URLSearchParams({
+            apiId: String(job.apiId),
+            filecode: job.filecode || '',
+            title: job.title || '',
+            fldId: job.fldId || '0',
+            needsRename: job.renamed ? '0' : '1',
+          })
+          const res = await fetch(`/api/remote-inject?${params.toString()}`)
           if (res.ok) {
             const data = await res.json()
             setJobs((prev) =>
@@ -179,6 +184,7 @@ export default function RemoteInjectPage() {
                       ...item,
                       progress: data.progress ?? item.progress,
                       hostStatusText: data.status || item.hostStatusText,
+                      renamed: item.renamed || Boolean(data.renamed),
                       status: data.ready ? 'ready' : 'processing',
                     }
                   : item
@@ -208,6 +214,7 @@ export default function RemoteInjectPage() {
     for (const link of links) {
       for (const apiId of selectedApiIds) {
         const apiObj = hostApis.find((a) => a.id === apiId)
+        const fldId = selectedFolderByApi[apiId] || '0'
         const jobId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
         setJobs((prev) => [
@@ -217,6 +224,8 @@ export default function RemoteInjectPage() {
             hostLabel: apiObj?.label || 'Host',
             hostType: apiObj?.host_type || '',
             sourceUrl: link,
+            fldId,
+            title: links.length === 1 && customTitle ? customTitle : undefined,
             status: 'injecting',
           },
           ...prev,
@@ -229,7 +238,7 @@ export default function RemoteInjectPage() {
             body: JSON.stringify({
               url: link,
               apiId,
-              fldId: selectedFolderByApi[apiId] || '0',
+              fldId,
               customTitle: links.length === 1 ? customTitle : '',
             }),
           })
@@ -249,6 +258,7 @@ export default function RemoteInjectPage() {
                     thumbnail: data.thumbnail,
                     progress: 0,
                     hostStatusText: 'queued',
+                    renamed: data.hostType === 'vidara',
                   }
                 : item
             )
@@ -336,7 +346,6 @@ export default function RemoteInjectPage() {
             onSubmit={handleStartInject}
             className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-4 mb-6"
           >
-            {/* Target Hosts Multi-Picker + Modern Dropdown Folder Selector */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-2">
                 Select Target Hosts & Destination Folder
@@ -362,7 +371,6 @@ export default function RemoteInjectPage() {
                           : 'bg-slate-100/60 border-slate-200 opacity-75'
                       }`}
                     >
-                      {/* Host Card Header */}
                       <div className="flex items-center justify-between gap-2">
                         <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-900 min-w-0">
                           <input
@@ -403,7 +411,6 @@ export default function RemoteInjectPage() {
                         </div>
                       </div>
 
-                      {/* Compact Modern Dropdown Trigger */}
                       {isChecked && (
                         <div className="mt-2.5 relative">
                           <button
@@ -424,7 +431,6 @@ export default function RemoteInjectPage() {
                             />
                           </button>
 
-                          {/* Floating Scrollable Dropdown Menu */}
                           {isDropdownOpen && (
                             <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
                               <button
@@ -495,7 +501,6 @@ export default function RemoteInjectPage() {
               </div>
             </div>
 
-            {/* Links Textarea */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Video / Post URLs (One per line)
@@ -538,7 +543,6 @@ export default function RemoteInjectPage() {
           </form>
         )}
 
-        {/* Live Injection Queue with Modern Scroll */}
         {filteredJobs.length > 0 && (
           <div className="space-y-2.5">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -648,7 +652,6 @@ export default function RemoteInjectPage() {
         )}
       </main>
 
-      {/* CREATE FOLDER MODAL */}
       {folderModalApi && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
           <form
