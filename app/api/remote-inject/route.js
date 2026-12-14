@@ -3,12 +3,6 @@ import { supabase } from '../../../utils/supabase'
 
 export const dynamic = 'force-dynamic'
 
-const DEFAULT_DOMAINS = {
-  vidara: 'https://vidara.so',
-  byse: 'https://byse.sx',
-  lulu: 'https://lulustream.com',
-}
-
 function isSafePublicUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl)
@@ -40,6 +34,23 @@ function sanitizeFilename(name) {
     .replace(/\s+/g, '_')
     .slice(0, 80)
   return `${cleaned || 'video'}.mp4`
+}
+
+function formatDuration(raw, isVidara = false) {
+  if (!raw) return ''
+  if (typeof raw === 'string' && raw.includes(':')) return raw.trim()
+  let num = Number(raw)
+  if (!num || isNaN(num) || num <= 0) return ''
+  if (isVidara && num < 300) {
+    num = Math.round(num * 60)
+  }
+  const hrs = Math.floor(num / 3600)
+  const mins = Math.floor((num % 3600) / 60)
+  const secs = Math.floor(num % 60)
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
 function extractReturnedFilecode(res) {
@@ -93,12 +104,11 @@ async function resolveMediaUrl(inputUrl) {
     Accept: 'application/json',
   }
 
-  // 1. Twitter / X.com (3-layer resolver with Discordbot UA for NSFW/age-gated tweets)
+  // 1. Twitter / X.com
   const xMatch = cleanUrl.match(/(?:twitter\.com|x\.com)\/([^/]+)\/status\/(\d+)/i)
   if (xMatch) {
     const [, username, tweetId] = xMatch
 
-    // Layer A: FxTwitter
     for (const fxPath of [`${username}/status/${tweetId}`, `status/${tweetId}`]) {
       try {
         const fx = await fetch(`https://api.fxtwitter.com/${fxPath}`, {
@@ -125,7 +135,6 @@ async function resolveMediaUrl(inputUrl) {
       }
     }
 
-    // Layer B: VxTwitter
     try {
       const vx = await fetch(`https://api.vxtwitter.com/${username}/status/${tweetId}`, {
         headers: botHeaders,
@@ -149,7 +158,6 @@ async function resolveMediaUrl(inputUrl) {
       // try next
     }
 
-    // Layer C: Twitter Syndication API
     try {
       const syn = await fetch(
         `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=42`,
@@ -197,7 +205,7 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fail below
+      // fail
     }
     throw new Error('Could not extract video from this Reddit post.')
   }
@@ -231,7 +239,7 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fail below
+      // fail
     }
     throw new Error('Could not extract video from this Bluesky post.')
   }
@@ -262,7 +270,7 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fail below
+      // fail
     }
     throw new Error('Could not extract video from RedGIFs link.')
   }
@@ -288,7 +296,7 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fail below
+      // fail
     }
     throw new Error('Could not extract video from Streamable link.')
   }
@@ -339,7 +347,30 @@ async function getActiveDomain(hostType) {
     .limit(1)
     .maybeSingle()
 
-  return (data?.domain || DEFAULT_DOMAINS[hostType] || 'https://vidara.so').replace(/\/+$/, '')
+  if (data?.domain) {
+    return data.domain.trim().replace(/\/+$/, '')
+  }
+  return ''
+}
+
+function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
+  const cleanDomain = (embedDomain || (hostType === 'vidara' ? 'https://vidara.so' : hostType === 'byse' ? 'https://byse.sx' : 'https://lulustream.com')).replace(/\/+$/, '')
+
+  // Preserve Byse's /e/CODE/slug path if /file/info provides embed_url/link
+  if (infoObj) {
+    const rawHostUrl = infoObj.embed_url || infoObj.player_url || infoObj.link || ''
+    if (rawHostUrl) {
+      try {
+        const parsed = new URL(rawHostUrl)
+        if (parsed.pathname && parsed.pathname.includes(filecode)) {
+          return `${cleanDomain}${parsed.pathname}`
+        }
+      } catch {
+        // fallback below
+      }
+    }
+  }
+  return `${cleanDomain}/e/${filecode}`
 }
 
 async function uploadToHostViaRelay(hostType, baseUrl, apiKey, targetMediaUrl, finalTitle, fldId) {
@@ -414,7 +445,7 @@ async function uploadToHostViaRelay(hostType, baseUrl, apiKey, targetMediaUrl, f
   return { filecode: code, raw: uploadJson, error: code ? null : 'No filecode in relay response' }
 }
 
-// STATUS POLLING + POST-UPLOAD RENAME/MOVE
+// STATUS POLLING + METADATA REFRESH (Clean Vidara Thumbnail, Byse Slug, Rename/Move)
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
@@ -441,6 +472,7 @@ export async function GET(request) {
     const hostType = apiRow.host_type.toLowerCase()
     const baseUrl = apiRow.base_url.replace(/\/+$/, '')
     const key = apiRow.api_key.trim()
+    const embedDomain = await getActiveDomain(hostType)
 
     if (hostType === 'vidara') {
       const [statusRes, infoRes] = await Promise.all([
@@ -481,7 +513,20 @@ export async function GET(request) {
         }
       }
 
-      return NextResponse.json({ success: true, progress: ready ? 100 : progress, status: statusText, ready, renamed })
+      const cleanThumb = infoObj?.thumbnail || infoObj?.splash_img || infoObj?.single_img || ''
+      const cleanDur = formatDuration(infoObj?.length || infoObj?.duration, true)
+      const embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoObj)
+
+      return NextResponse.json({
+        success: true,
+        progress: ready ? 100 : progress,
+        status: statusText,
+        ready,
+        renamed,
+        thumbnail: cleanThumb,
+        duration: cleanDur,
+        embedUrl,
+      })
     }
 
     if (hostType === 'byse') {
@@ -557,12 +602,19 @@ export async function GET(request) {
         }
       }
 
+      const embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoItem)
+      const byseThumb = infoItem?.file_splash_image || infoItem?.file_single_img || ''
+      const byseDur = formatDuration(infoItem?.file_length || infoItem?.length, false)
+
       return NextResponse.json({
         success: true,
         progress: ready ? 100 : progress,
         status: statusText,
         ready,
         renamed,
+        thumbnail: byseThumb,
+        duration: byseDur,
+        embedUrl,
       })
     }
 
@@ -577,7 +629,14 @@ export async function GET(request) {
     const statusText = encItem?.status || 'processing'
     const ready = progress >= 100 || String(statusText).toLowerCase() === 'completed'
 
-    return NextResponse.json({ success: true, progress: ready ? 100 : progress, status: statusText, ready, renamed: false })
+    return NextResponse.json({
+      success: true,
+      progress: ready ? 100 : progress,
+      status: statusText,
+      ready,
+      renamed: false,
+      embedUrl: buildEmbedUrl(embedDomain, hostType, filecode),
+    })
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
@@ -616,7 +675,6 @@ export async function POST(request) {
     let filecode = ''
     let relayDebug = null
 
-    // 1. Try Server Relay Upload first for Vidara & Byse (sets exact filename, places in folder, never blocked by X.com!)
     if (hostType === 'vidara' || hostType === 'byse') {
       try {
         const relayResult = await uploadToHostViaRelay(hostType, baseUrl, key, targetMediaUrl, finalTitle, fldId)
@@ -630,7 +688,6 @@ export async function POST(request) {
       }
     }
 
-    // 2. Fallback to Remote URL Upload if > 45MB, .m3u8, or relay unavailable
     if (!filecode) {
       if (hostType === 'vidara') {
         const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
@@ -651,7 +708,6 @@ export async function POST(request) {
       }
     }
 
-    // 3. Enforce rename & folder move immediately when filecode is returned
     if (filecode && hostType === 'vidara') {
       if (finalTitle && finalTitle !== 'Remote Video') {
         await fetch(
@@ -698,7 +754,7 @@ export async function POST(request) {
       hostType,
       hostLabel: apiRow.label,
       filecode,
-      embedUrl: `${embedDomain}/e/${filecode}`,
+      embedUrl: buildEmbedUrl(embedDomain, hostType, filecode),
       title: finalTitle,
       thumbnail: resolved.thumbnail,
       sourceType: resolved.sourceType,

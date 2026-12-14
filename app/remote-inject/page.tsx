@@ -18,11 +18,19 @@ import {
   ExternalLink,
   X,
   ChevronDown,
+  AlertTriangle,
 } from 'lucide-react'
 
 interface HostApiItem {
   id: number
   label: string
+  host_type: string
+  is_active: boolean
+}
+
+interface HostDomainItem {
+  id: number
+  domain: string
   host_type: string
   is_active: boolean
 }
@@ -34,6 +42,7 @@ interface HostFolder {
 
 interface InjectJob {
   jobId: string
+  groupId: string
   apiId: number
   hostLabel: string
   hostType: string
@@ -44,12 +53,20 @@ interface InjectJob {
   embedUrl?: string
   title?: string
   thumbnail?: string
+  duration?: string
   progress?: number
   hostStatusText?: string
   renamed?: boolean
   error?: string
   debugText?: string
-  published?: boolean
+}
+
+interface InjectGroup {
+  groupId: string
+  sourceUrl: string
+  customTitle: string
+  published: boolean
+  publishing?: boolean
 }
 
 export default function RemoteInjectPage() {
@@ -57,6 +74,7 @@ export default function RemoteInjectPage() {
   const [searchQuery, setSearchQuery] = useState('')
 
   const [hostApis, setHostApis] = useState<HostApiItem[]>([])
+  const [activeDomains, setActiveDomains] = useState<HostDomainItem[]>([])
   const [selectedApiIds, setSelectedApiIds] = useState<number[]>([])
   const [foldersByApi, setFoldersByApi] = useState<Record<number, HostFolder[]>>({})
   const [loadingFoldersByApi, setLoadingFoldersByApi] = useState<Record<number, boolean>>({})
@@ -71,15 +89,18 @@ export default function RemoteInjectPage() {
   const [urlsInput, setUrlsInput] = useState('')
   const [customTitle, setCustomTitle] = useState('')
   const [isInjecting, setIsInjecting] = useState(false)
+  const [groups, setGroups] = useState<InjectGroup[]>([])
   const [jobs, setJobs] = useState<InjectJob[]>([])
-  const [copiedJobId, setCopiedJobId] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/api/host-apis')
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          const validHosts = data.filter(
+    Promise.all([
+      fetch('/api/host-apis').then((r) => r.json()),
+      fetch('/api/host-domains').then((r) => r.json()),
+    ])
+      .then(([apisData, domainsData]) => {
+        if (Array.isArray(apisData)) {
+          const validHosts = apisData.filter(
             (a: HostApiItem) => a.host_type !== 'myvidster' && a.is_active
           )
           setHostApis(validHosts)
@@ -87,6 +108,9 @@ export default function RemoteInjectPage() {
             setSelectedApiIds(validHosts.map((h: HostApiItem) => h.id))
             validHosts.forEach((h: HostApiItem) => loadFolders(h.id))
           }
+        }
+        if (Array.isArray(domainsData)) {
+          setActiveDomains(domainsData.filter((d: HostDomainItem) => d.is_active))
         }
       })
       .catch(() => {})
@@ -158,7 +182,7 @@ export default function RemoteInjectPage() {
     setCreatingFolder(false)
   }
 
-  // Live Status Polling + Post-Upload Rename Enforcement
+  // Live Status Polling + Clean Vidara Thumbnail / Byse Slug Sync
   useEffect(() => {
     const activeJobs = jobs.filter(
       (j) => (j.status === 'processing' || (j.status === 'ready' && !j.renamed)) && j.filecode
@@ -186,6 +210,9 @@ export default function RemoteInjectPage() {
                       progress: data.progress ?? item.progress,
                       hostStatusText: data.status || item.hostStatusText,
                       renamed: item.renamed || Boolean(data.renamed),
+                      thumbnail: data.thumbnail || item.thumbnail,
+                      duration: data.duration || item.duration,
+                      embedUrl: data.embedUrl || item.embedUrl,
                       status: data.ready ? 'ready' : 'processing',
                     }
                   : item
@@ -201,6 +228,92 @@ export default function RemoteInjectPage() {
     return () => clearInterval(timer)
   }, [jobs])
 
+  const runSingleHostInject = async (
+    groupId: string,
+    apiId: number,
+    link: string,
+    overrideTitle: string
+  ) => {
+    const apiObj = hostApis.find((a) => a.id === apiId)
+    const fldId = selectedFolderByApi[apiId] || '0'
+    const jobId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+
+    setJobs((prev) => [
+      {
+        jobId,
+        groupId,
+        apiId,
+        hostLabel: apiObj?.label || 'Host',
+        hostType: apiObj?.host_type || '',
+        sourceUrl: link,
+        fldId,
+        title: overrideTitle || undefined,
+        status: 'injecting',
+      },
+      ...prev,
+    ])
+
+    try {
+      const res = await fetch('/api/remote-inject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: link,
+          apiId,
+          fldId,
+          customTitle: overrideTitle,
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) {
+        setJobs((prev) =>
+          prev.map((item) =>
+            item.jobId === jobId
+              ? {
+                  ...item,
+                  status: 'error',
+                  error: data.error || 'Injection failed',
+                  debugText: data.debug ? JSON.stringify(data.debug) : undefined,
+                }
+              : item
+          )
+        )
+        return
+      }
+
+      setJobs((prev) =>
+        prev.map((item) =>
+          item.jobId === jobId
+            ? {
+                ...item,
+                status: 'processing',
+                filecode: data.filecode,
+                embedUrl: data.embedUrl,
+                title: data.title,
+                thumbnail: data.thumbnail,
+                progress: 0,
+                hostStatusText: 'queued',
+                renamed: data.hostType === 'vidara',
+              }
+            : item
+        )
+      )
+    } catch (err) {
+      setJobs((prev) =>
+        prev.map((item) =>
+          item.jobId === jobId
+            ? {
+                ...item,
+                status: 'error',
+                error: err instanceof Error ? err.message : 'Failed',
+              }
+            : item
+        )
+      )
+    }
+  }
+
   const handleStartInject = async (e: React.FormEvent) => {
     e.preventDefault()
     const links = urlsInput
@@ -213,86 +326,26 @@ export default function RemoteInjectPage() {
     setIsInjecting(true)
 
     for (const link of links) {
-      for (const apiId of selectedApiIds) {
-        const apiObj = hostApis.find((a) => a.id === apiId)
-        const fldId = selectedFolderByApi[apiId] || '0'
-        const jobId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const groupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const titleForLink = links.length === 1 ? customTitle : ''
 
-        setJobs((prev) => [
-          {
-            jobId,
-            apiId,
-            hostLabel: apiObj?.label || 'Host',
-            hostType: apiObj?.host_type || '',
-            sourceUrl: link,
-            fldId,
-            title: links.length === 1 && customTitle ? customTitle : undefined,
-            status: 'injecting',
-          },
-          ...prev,
-        ])
+      setGroups((prev) => [
+        { groupId, sourceUrl: link, customTitle: titleForLink, published: false },
+        ...prev,
+      ])
 
-        try {
-          const res = await fetch('/api/remote-inject', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              url: link,
-              apiId,
-              fldId,
-              customTitle: links.length === 1 ? customTitle : '',
-            }),
-          })
+      // Sort so Vidara runs first, then Byse
+      const sortedApiIds = [...selectedApiIds].sort((a, b) => {
+        const ha = hostApis.find((x) => x.id === a)?.host_type || ''
+        const hb = hostApis.find((x) => x.id === b)?.host_type || ''
+        if (ha === 'vidara' && hb !== 'vidara') return -1
+        if (hb === 'vidara' && ha !== 'vidara') return 1
+        return 0
+      })
 
-          const data = await res.json()
-          if (!res.ok) {
-            const debugStr = data.debug ? JSON.stringify(data.debug) : undefined
-            setJobs((prev) =>
-              prev.map((item) =>
-                item.jobId === jobId
-                  ? {
-                      ...item,
-                      status: 'error',
-                      error: data.error || 'Injection failed',
-                      debugText: debugStr,
-                    }
-                  : item
-              )
-            )
-            continue
-          }
-
-          setJobs((prev) =>
-            prev.map((item) =>
-              item.jobId === jobId
-                ? {
-                    ...item,
-                    status: 'processing',
-                    filecode: data.filecode,
-                    embedUrl: data.embedUrl,
-                    title: data.title,
-                    thumbnail: data.thumbnail,
-                    progress: 0,
-                    hostStatusText: 'queued',
-                    renamed: data.hostType === 'vidara',
-                  }
-                : item
-            )
-          )
-        } catch (err) {
-          setJobs((prev) =>
-            prev.map((item) =>
-              item.jobId === jobId
-                ? {
-                    ...item,
-                    status: 'error',
-                    error: err instanceof Error ? err.message : 'Failed',
-                  }
-                : item
-            )
-          )
-        }
-      }
+      await Promise.all(
+        sortedApiIds.map((apiId) => runSingleHostInject(groupId, apiId, link, titleForLink))
+      )
     }
 
     setIsInjecting(false)
@@ -300,37 +353,92 @@ export default function RemoteInjectPage() {
     setCustomTitle('')
   }
 
-  const handlePublishToSite = async (job: InjectJob) => {
-    if (!job.embedUrl) return
+  // Publish COMBINED group as 1 video (Server 1 = Vidara, Server 2 = Byse, Thumbnail = Vidara)
+  const handlePublishGroup = async (group: InjectGroup) => {
+    const groupJobs = jobs.filter((j) => j.groupId === group.groupId && j.embedUrl)
+    if (groupJobs.length === 0) return
+
+    const vidaraJob = groupJobs.find((j) => j.hostType === 'vidara')
+    const byseJob = groupJobs.find((j) => j.hostType === 'byse')
+    const otherJobs = groupJobs.filter((j) => j.hostType !== 'vidara' && j.hostType !== 'byse')
+
+    // Server 1 ALWAYS Vidara if present, then Byse, then any others
+    const orderedUrls = [
+      ...(vidaraJob?.embedUrl ? [vidaraJob.embedUrl] : []),
+      ...(byseJob?.embedUrl ? [byseJob.embedUrl] : []),
+      ...otherJobs.map((o) => o.embedUrl || '').filter(Boolean),
+    ]
+
+    const finalTitle =
+      group.customTitle ||
+      vidaraJob?.title ||
+      byseJob?.title ||
+      groupJobs[0]?.title ||
+      'Remote Uploaded Video'
+
+    // Strictly prefer Vidara's clean thumbnail (avoid Byse blue overlay)
+    const finalThumb =
+      vidaraJob?.thumbnail ||
+      groupJobs.find((j) => j.thumbnail && j.hostType !== 'byse')?.thumbnail ||
+      byseJob?.thumbnail ||
+      ''
+
+    const finalDuration = vidaraJob?.duration || byseJob?.duration || 'HD'
+
+    setGroups((prev) =>
+      prev.map((g) => (g.groupId === group.groupId ? { ...g, publishing: true } : g))
+    )
+
     try {
       const res = await fetch('/api/videos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: job.title || 'Remote Uploaded Video',
-          video_url: job.embedUrl,
-          thumbnail_url: job.thumbnail || '',
-          duration: 'HD',
+          title: finalTitle,
+          video_url: orderedUrls.join(','),
+          thumbnail_url: finalThumb,
+          duration: finalDuration,
           section: 'gay',
         }),
       })
       if (res.ok) {
-        setJobs((prev) =>
-          prev.map((j) => (j.jobId === job.jobId ? { ...j, published: true } : j))
+        setGroups((prev) =>
+          prev.map((g) =>
+            g.groupId === group.groupId ? { ...g, published: true, publishing: false } : g
+          )
         )
+        return
       }
     } catch {
       // silent
     }
+
+    setGroups((prev) =>
+      prev.map((g) => (g.groupId === group.groupId ? { ...g, publishing: false } : g))
+    )
   }
 
-  const filteredJobs = jobs.filter(
-    (j) =>
-      !searchQuery ||
-      j.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      j.sourceUrl.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      j.hostLabel.toLowerCase().includes(searchQuery.toLowerCase())
-  )
+  const handleCloneToVidara = async (group: InjectGroup) => {
+    const vidaraApi = hostApis.find((a) => a.host_type === 'vidara')
+    if (!vidaraApi) {
+      alert('No active Vidara API found in API Credentials.')
+      return
+    }
+    await runSingleHostInject(group.groupId, vidaraApi.id, group.sourceUrl, group.customTitle)
+  }
+
+  const hasActiveVidaraDom = activeDomains.some((d) => d.host_type === 'vidara')
+  const hasActiveByseDom = activeDomains.some((d) => d.host_type === 'byse')
+
+  const filteredGroups = groups.filter((g) => {
+    if (!searchQuery) return true
+    const gJobs = jobs.filter((j) => j.groupId === g.groupId)
+    return (
+      g.sourceUrl.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      g.customTitle.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      gJobs.some((j) => j.title?.toLowerCase().includes(searchQuery.toLowerCase()))
+    )
+  })
 
   return (
     <div className="min-h-screen flex flex-col bg-white pb-16">
@@ -352,6 +460,20 @@ export default function RemoteInjectPage() {
             Supports X.com, Reddit, Bluesky, RedGIFs, Streamable, direct MP4/M3U8 & webpages
           </p>
         </div>
+
+        {/* Warning if rotated Embed Domains aren't configured yet */}
+        {(!hasActiveVidaraDom || !hasActiveByseDom) && (
+          <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            <div>
+              <strong>Rotated Embed Domain Reminder:</strong> Set your active{' '}
+              {!hasActiveVidaraDom && 'Vidara'} {!hasActiveVidaraDom && !hasActiveByseDom && '&'}{' '}
+              {!hasActiveByseDom && 'Byse'} rotated subdomain (e.g.{' '}
+              <code className="bg-amber-100 px-1 rounded">https://bysejikuar.com</code>) inside{' '}
+              <strong>API Credentials → Embed Domains</strong> so players never get blocked!
+            </div>
+          </div>
+        )}
 
         {hostApis.length === 0 ? (
           <div className="p-6 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-500">
@@ -559,115 +681,173 @@ export default function RemoteInjectPage() {
           </form>
         )}
 
-        {filteredJobs.length > 0 && (
-          <div className="space-y-2.5">
+        {/* COMBINED GROUP INJECTION QUEUE */}
+        {filteredGroups.length > 0 && (
+          <div className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Injection Queue ({filteredJobs.length})
+              Injection Queue ({filteredGroups.length} video{filteredGroups.length > 1 ? 's' : ''})
             </h2>
 
-            <div className="max-h-[420px] overflow-y-auto modern-scroll space-y-2.5 pr-1">
-              {filteredJobs.map((job) => (
-                <div
-                  key={job.jobId}
-                  className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col gap-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700">
-                          {job.hostLabel}
-                        </span>
-                        {job.status === 'injecting' && (
-                          <span className="text-[11px] font-semibold text-blue-600 inline-flex items-center gap-1">
-                            <Loader2 className="w-3 h-3 animate-spin" /> Extracting & Sending...
-                          </span>
-                        )}
-                        {job.status === 'processing' && (
-                          <span className="text-[11px] font-semibold text-amber-600 inline-flex items-center gap-1">
-                            <Loader2 className="w-3 h-3 animate-spin" /> {job.hostStatusText || 'Processing'} ({job.progress || 0}%)
-                          </span>
-                        )}
-                        {job.status === 'ready' && (
-                          <span className="text-[11px] font-bold text-emerald-600 inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Ready!
-                          </span>
-                        )}
-                        {job.status === 'error' && (
-                          <span className="text-[11px] font-bold text-red-600 inline-flex items-center gap-1">
-                            <AlertCircle className="w-3.5 h-3.5" /> {job.error}
-                          </span>
-                        )}
-                      </div>
+            <div className="max-h-[480px] overflow-y-auto modern-scroll space-y-3 pr-1">
+              {filteredGroups.map((group) => {
+                const groupJobs = jobs.filter((j) => j.groupId === group.groupId)
+                const vidaraJob = groupJobs.find((j) => j.hostType === 'vidara')
+                const byseJob = groupJobs.find((j) => j.hostType === 'byse')
+                const hasVidaraSuccess = Boolean(vidaraJob?.embedUrl)
+                const hasAnySuccess = groupJobs.some((j) => Boolean(j.embedUrl))
+                const displayTitle =
+                  group.customTitle ||
+                  vidaraJob?.title ||
+                  byseJob?.title ||
+                  groupJobs[0]?.title ||
+                  group.sourceUrl
 
-                      <p className="text-xs font-bold text-slate-900 truncate mt-1">
-                        {job.title || job.sourceUrl}
-                      </p>
-                      <p className="text-[10px] font-mono text-slate-400 truncate">
-                        {job.embedUrl || job.sourceUrl}
-                      </p>
-                      {job.debugText && (
-                        <p className="text-[10px] font-mono text-red-500 bg-red-50 border border-red-100 rounded p-1.5 mt-1 break-all">
-                          {job.debugText}
+                return (
+                  <div
+                    key={group.groupId}
+                    className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3 shadow-xs"
+                  >
+                    {/* Group Header + Single Combined Publish Button */}
+                    <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                          {displayTitle}
                         </p>
-                      )}
-                    </div>
-
-                    {job.embedUrl && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(job.embedUrl || '')
-                            setCopiedJobId(job.jobId)
-                            setTimeout(() => setCopiedJobId(null), 1500)
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                          title="Copy Embed URL"
-                        >
-                          {copiedJobId === job.jobId ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-
-                        <a
-                          href={job.embedUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-                          title="Open Embed"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-
-                        <button
-                          type="button"
-                          disabled={job.published}
-                          onClick={() => handlePublishToSite(job)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            job.published
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-[#182238] text-white hover:opacity-90'
-                          }`}
-                        >
-                          {job.published ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                          {job.published ? 'Published' : 'Publish'}
-                        </button>
+                        <p className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                          {group.sourceUrl}
+                        </p>
                       </div>
-                    )}
-                  </div>
 
-                  {job.status === 'processing' && (
-                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#EE6C4D] transition-all duration-500"
-                        style={{ width: `${Math.min(100, Math.max(8, job.progress || 8))}%` }}
-                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!hasVidaraSuccess && byseJob?.embedUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleCloneToVidara(group)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-800 transition cursor-pointer"
+                            title="Clone to Vidara for clean Server 1 & thumbnail"
+                          >
+                            <Zap className="w-3 h-3" />
+                            Clone to Vidara
+                          </button>
+                        )}
+
+                        {hasAnySuccess && (
+                          <button
+                            type="button"
+                            disabled={group.published || group.publishing}
+                            onClick={() => handlePublishGroup(group)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              group.published
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-[#182238] text-white hover:opacity-90'
+                            }`}
+                          >
+                            {group.publishing ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : group.published ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Plus className="w-3 h-3" />
+                            )}
+                            {group.published ? 'Published (1 Entry)' : 'Publish Combined'}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
+
+                    {/* Individual Host Status Rows inside the Group */}
+                    <div className="space-y-2">
+                      {groupJobs.map((job) => (
+                        <div
+                          key={job.jobId}
+                          className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                                  {job.hostType === 'vidara' ? 'Server 1 • ' : job.hostType === 'byse' ? 'Server 2 • ' : ''}
+                                  {job.hostLabel}
+                                </span>
+                                {job.status === 'injecting' && (
+                                  <span className="text-[11px] font-semibold text-blue-600 inline-flex items-center gap-1">
+                                    <Loader2 className="w-3 h-3 animate-spin" /> Uploading...
+                                  </span>
+                                )}
+                                {job.status === 'processing' && (
+                                  <span className="text-[11px] font-semibold text-amber-600 inline-flex items-center gap-1">
+                                    <Loader2 className="w-3 h-3 animate-spin" /> {job.hostStatusText || 'Processing'} ({job.progress || 0}%)
+                                  </span>
+                                )}
+                                {job.status === 'ready' && (
+                                  <span className="text-[11px] font-bold text-emerald-600 inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5" /> Ready!
+                                  </span>
+                                )}
+                                {job.status === 'error' && (
+                                  <span className="text-[11px] font-bold text-red-600 inline-flex items-center gap-1">
+                                    <AlertCircle className="w-3.5 h-3.5" /> {job.error}
+                                  </span>
+                                )}
+                              </div>
+
+                              {job.embedUrl && (
+                                <p className="text-[10px] font-mono text-slate-500 truncate mt-1">
+                                  {job.embedUrl}
+                                </p>
+                              )}
+                              {job.debugText && (
+                                <p className="text-[10px] font-mono text-red-500 bg-red-50 border border-red-100 rounded p-1.5 mt-1 break-all">
+                                  {job.debugText}
+                                </p>
+                              )}
+                            </div>
+
+                            {job.embedUrl && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(job.embedUrl || '')
+                                    setCopiedKey(job.jobId)
+                                    setTimeout(() => setCopiedKey(null), 1500)
+                                  }}
+                                  className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 cursor-pointer"
+                                  title="Copy Embed URL"
+                                >
+                                  {copiedKey === job.jobId ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                                <a
+                                  href={job.embedUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700"
+                                  title="Open Embed"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            )}
+                          </div>
+
+                          {job.status === 'processing' && (
+                            <div className="w-full h-1 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#EE6C4D] transition-all duration-500"
+                                style={{ width: `${Math.min(100, Math.max(8, job.progress || 8))}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
