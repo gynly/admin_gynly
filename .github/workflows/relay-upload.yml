@@ -1,0 +1,34 @@
+name: Free Runner Relay Upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Direct MP4 URL'
+        required: true
+      title:
+        description: 'Video Title'
+        required: false
+        default: 'video'
+      host:
+        description: 'Target host (vidara or byse)'
+        required: false
+        default: 'vidara'
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download & Relay Upload
+        env:
+          VIDARA_API_KEY: ${{ secrets.VIDARA_API_KEY }}
+          BYSE_API_KEY: ${{ secrets.BYSE_API_KEY }}
+        run: |
+          curl -L -s -o video.mp4 "${{ github.event.inputs.url }}"
+          if [ "${{ github.event.inputs.host }}" = "vidara" ]; then
+            SRV=$(curl -s "https://api.vidara.so/v1/upload/server?api_key=${VIDARA_API_KEY}" | jq -r '.result.upload_server // .data.upload_server')
+            curl -F "api_key=${VIDARA_API_KEY}" -F "file=@video.mp4" "$SRV"
+          else
+            SRV=$(curl -s "https://api.byse.sx/upload/server?key=${BYSE_API_KEY}" | jq -r '.result.upload_server // .result')
+            curl -F "key=${BYSE_API_KEY}" -F "file=@video.mp4" "$SRV"
+          fi
