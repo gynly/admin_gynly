@@ -8,3 +8,21 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   margin: 0;
 }
+
+.modern-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.modern-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.modern-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.modern-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

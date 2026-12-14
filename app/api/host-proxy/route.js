@@ -111,7 +111,6 @@ export async function GET(request) {
         fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
     } else {
-      // Byse & LuluStream
       foldersUrl = `${baseUrl}/folder/list?key=${encodeURIComponent(key)}${
         fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
@@ -161,7 +160,6 @@ export async function POST(request) {
     const body = await request.json()
     const { action } = body
 
-    // 1. AUTO-FETCH METADATA FOR SINGLE IMPORT
     if (action === 'fetch_info') {
       const { urlOrCode, apiId } = body
       const filecode = extractFileCode(urlOrCode)
@@ -223,7 +221,6 @@ export async function POST(request) {
       return NextResponse.json({ success: true, data: normalized })
     }
 
-    // 2. REMOTE HOST MANAGEMENT ACTIONS (Used by Step 6 Remote Hosts too!)
     const { apiId } = body
     if (!apiId) {
       return NextResponse.json({ error: 'Missing apiId' }, { status: 400 })
@@ -246,15 +243,24 @@ export async function POST(request) {
     if (action === 'create_folder') {
       const name = (body.name || '').trim()
       if (!name) return NextResponse.json({ error: 'Folder name required' }, { status: 400 })
-      const parentId = body.parentId || '0'
+      const parentId = body.parentId && body.parentId !== '0' ? body.parentId : ''
 
       const endpoint =
         hostType === 'vidara'
-          ? `${baseUrl}/folder/create?api_key=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}&parent_id=${encodeURIComponent(parentId)}`
-          : `${baseUrl}/folder/create?key=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}&parent_id=${encodeURIComponent(parentId)}`
+          ? `${baseUrl}/folder/create?api_key=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}${
+              parentId ? `&parent_id=${encodeURIComponent(parentId)}` : ''
+            }`
+          : `${baseUrl}/folder/create?key=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}${
+              parentId ? `&parent_id=${encodeURIComponent(parentId)}` : ''
+            }`
 
       const res = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-      return NextResponse.json({ success: true, result: res })
+      if (res?.status && Number(res.status) >= 400) {
+        return NextResponse.json({ error: res.msg || 'Host failed to create folder' }, { status: 400 })
+      }
+
+      const createdFldId = String(res?.result?.fld_id || res?.result?.id || '')
+      return NextResponse.json({ success: true, fld_id: createdFldId, result: res })
     }
 
     if (action === 'rename_file') {
