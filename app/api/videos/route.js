@@ -100,7 +100,7 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
       ).then((r) => r.json()).catch(() => null)
 
       const info = Array.isArray(res?.result) ? res.result[0] : res?.result
-      thumbnail = info?.file_splash_image || info?.file_single_img || info?.thumbnail || ''
+      thumbnail = info?.file_single_img || info?.file_splash_image || info?.thumbnail || ''
       duration = formatDuration(info?.file_length || info?.length, false)
     }
   } catch {
@@ -156,6 +156,21 @@ async function enrichVideo(video, domainRows, apiRows) {
     ...video,
     thumbnail_url: liveThumb,
     duration: liveDuration || 'HD',
+  }
+}
+
+async function ensureModelsExist(names) {
+  const uniqueNames = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)))
+  for (const name of uniqueNames) {
+    const { data: existing } = await supabase
+      .from('models')
+      .select('id')
+      .ilike('name', name)
+      .maybeSingle()
+
+    if (!existing) {
+      await supabase.from('models').insert({ name })
+    }
   }
 }
 
@@ -218,6 +233,9 @@ export async function POST(request) {
       .select()
 
     if (error) throw error
+
+    await ensureModelsExist(cleaned.map((c) => c.model))
+
     return NextResponse.json({ success: true, data })
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -241,15 +259,7 @@ export async function PATCH(request) {
         if (error) throw error
 
         if (cleanModel) {
-          const { data: existingModel } = await supabase
-            .from('models')
-            .select('id')
-            .ilike('name', cleanModel)
-            .maybeSingle()
-
-          if (!existingModel) {
-            await supabase.from('models').insert({ name: cleanModel })
-          }
+          await ensureModelsExist([cleanModel])
         }
 
         return NextResponse.json({ success: true, updated: ids.length })
@@ -325,6 +335,7 @@ export async function PATCH(request) {
         .single()
 
       if (error) throw error
+      if (body.model) await ensureModelsExist([body.model])
       return NextResponse.json({ success: true, data })
     }
 
