@@ -44,31 +44,36 @@ function sanitizeFilename(name) {
 
 function extractReturnedFilecode(res) {
   if (!res) return ''
-  if (typeof res.result === 'string' && res.result.length > 3 && !res.result.startsWith('http')) {
+  if (typeof res.result === 'string' && res.result.length >= 5 && !res.result.startsWith('http')) {
     return res.result.trim()
   }
-  if (Array.isArray(res.result) && res.result[0]) {
-    return (
-      res.result[0].filecode ||
-      res.result[0].file_code ||
-      res.result[0].code ||
-      res.result[0].id ||
-      ''
-    )
+  if (typeof res.data === 'string' && res.data.length >= 5 && !res.data.startsWith('http')) {
+    return res.data.trim()
   }
-  if (Array.isArray(res.files) && res.files[0]) {
-    return res.files[0].filecode || res.files[0].file_code || res.files[0].code || ''
+
+  const candidates = [
+    Array.isArray(res.data) ? res.data[0] : res.data,
+    Array.isArray(res.result) ? res.result[0] : res.result,
+    Array.isArray(res.files) ? res.files[0] : res.files,
+    res,
+  ]
+
+  for (const obj of candidates) {
+    if (!obj || typeof obj !== 'object') continue
+    const code = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.id
+    if (code && String(code).length >= 5) {
+      return String(code).trim()
+    }
   }
-  return (
-    res?.result?.filecode ||
-    res?.result?.file_code ||
-    res?.result?.code ||
-    res?.result?.video_code ||
-    res?.result?.id ||
-    res?.filecode ||
-    res?.file_code ||
-    ''
-  )
+  return ''
+}
+
+function pickBestMp4Variant(variants) {
+  if (!Array.isArray(variants)) return ''
+  const mp4s = variants
+    .filter((v) => v?.url && (v.content_type === 'video/mp4' || v.url.includes('.mp4')))
+    .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0))
+  return mp4s[0]?.url || variants[0]?.url || ''
 }
 
 async function resolveMediaUrl(inputUrl) {
@@ -83,50 +88,93 @@ async function resolveMediaUrl(inputUrl) {
     return { directUrl: cleanUrl, title: '', thumbnail: '', sourceType: 'direct' }
   }
 
-  // Twitter / X.com
-  const xMatch = cleanUrl.match(/(?:twitter\.com|x\.com)\/[^/]+\/status\/(\d+)/i)
-  if (xMatch) {
-    const tweetId = xMatch[1]
-    try {
-      const fx = await fetch(`https://api.fxtwitter.com/status/${tweetId}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        cache: 'no-store',
-      }).then((r) => r.json())
-
-      const video = fx?.tweet?.media?.videos?.[0]
-      if (video?.url) {
-        return {
-          directUrl: video.url,
-          title: (fx.tweet.text || `X Video ${tweetId}`).slice(0, 120),
-          thumbnail: video.thumbnail_url || '',
-          sourceType: 'x.com',
-        }
-      }
-    } catch {
-      // fallback
-    }
-
-    try {
-      const vx = await fetch(`https://api.vxtwitter.com/Twitter/status/${tweetId}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        cache: 'no-store',
-      }).then((r) => r.json())
-
-      const media = vx?.media_extended?.find((m) => m.type === 'video' || m.type === 'gif')
-      if (media?.url) {
-        return {
-          directUrl: media.url,
-          title: (vx.text || `X Video ${tweetId}`).slice(0, 120),
-          thumbnail: media.thumbnail_url || '',
-          sourceType: 'x.com',
-        }
-      }
-    } catch {
-      // fallback
-    }
+  const botHeaders = {
+    'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
+    Accept: 'application/json',
   }
 
-  // Reddit
+  // 1. Twitter / X.com (3-layer resolver with Discordbot UA for NSFW/age-gated tweets)
+  const xMatch = cleanUrl.match(/(?:twitter\.com|x\.com)\/([^/]+)\/status\/(\d+)/i)
+  if (xMatch) {
+    const [, username, tweetId] = xMatch
+
+    // Layer A: FxTwitter
+    for (const fxPath of [`${username}/status/${tweetId}`, `status/${tweetId}`]) {
+      try {
+        const fx = await fetch(`https://api.fxtwitter.com/${fxPath}`, {
+          headers: botHeaders,
+          cache: 'no-store',
+        }).then((r) => r.json())
+
+        const t = fx?.tweet
+        const mediaHolder = t?.media || t?.quote?.media
+        const vidObj =
+          mediaHolder?.videos?.[0] ||
+          mediaHolder?.all?.find((m) => m.type === 'video' || m.type === 'gif')
+
+        if (vidObj?.url) {
+          return {
+            directUrl: vidObj.url,
+            title: (t.text || `X Video ${tweetId}`).slice(0, 120),
+            thumbnail: vidObj.thumbnail_url || '',
+            sourceType: 'x.com',
+          }
+        }
+      } catch {
+        // try next
+      }
+    }
+
+    // Layer B: VxTwitter
+    try {
+      const vx = await fetch(`https://api.vxtwitter.com/${username}/status/${tweetId}`, {
+        headers: botHeaders,
+        cache: 'no-store',
+      }).then((r) => r.json())
+
+      const ext =
+        vx?.media_extended?.find((m) => m.type === 'video' || m.type === 'gif') ||
+        vx?.qrt?.media_extended?.find((m) => m.type === 'video' || m.type === 'gif')
+
+      const direct = ext?.url || vx?.mediaURLs?.[0] || vx?.qrt?.mediaURLs?.[0]
+      if (direct && /\.(mp4|m3u8|webm)/i.test(direct)) {
+        return {
+          directUrl: direct,
+          title: (vx.text || `X Video ${tweetId}`).slice(0, 120),
+          thumbnail: ext?.thumbnail_url || '',
+          sourceType: 'x.com',
+        }
+      }
+    } catch {
+      // try next
+    }
+
+    // Layer C: Twitter Syndication API
+    try {
+      const syn = await fetch(
+        `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=42`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, cache: 'no-store' }
+      ).then((r) => r.json())
+
+      const details = syn?.mediaDetails || syn?.quoted_tweet?.mediaDetails || []
+      const vidMedia = details.find((m) => m.type === 'video' || m.type === 'animated_gif')
+      const bestUrl = pickBestMp4Variant(vidMedia?.video_info?.variants)
+      if (bestUrl) {
+        return {
+          directUrl: bestUrl,
+          title: (syn.text || `X Video ${tweetId}`).slice(0, 120),
+          thumbnail: vidMedia?.media_url_https || '',
+          sourceType: 'x.com',
+        }
+      }
+    } catch {
+      // failed all layers
+    }
+
+    throw new Error('Could not extract MP4 from this X.com post (may be age-restricted, private, or photo-only).')
+  }
+
+  // 2. Reddit
   if (lower.includes('reddit.com/')) {
     try {
       const jsonUrl = `${cleanUrl.split('?')[0].replace(/\/$/, '')}.json`
@@ -149,11 +197,12 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fallback
+      // fail below
     }
+    throw new Error('Could not extract video from this Reddit post.')
   }
 
-  // Bluesky
+  // 3. Bluesky
   const bskyMatch = cleanUrl.match(/bsky\.app\/profile\/([^/]+)\/post\/([^/?#]+)/i)
   if (bskyMatch) {
     try {
@@ -182,11 +231,12 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fallback
+      // fail below
     }
+    throw new Error('Could not extract video from this Bluesky post.')
   }
 
-  // RedGIFs
+  // 4. RedGIFs
   const rgMatch = cleanUrl.match(/redgifs\.com\/watch\/([a-zA-Z0-9_-]+)/i)
   if (rgMatch) {
     try {
@@ -212,11 +262,12 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fallback
+      // fail below
     }
+    throw new Error('Could not extract video from RedGIFs link.')
   }
 
-  // Streamable
+  // 5. Streamable
   const stMatch = cleanUrl.match(/streamable\.com\/([a-zA-Z0-9]+)/i)
   if (stMatch) {
     try {
@@ -237,44 +288,43 @@ async function resolveMediaUrl(inputUrl) {
         }
       }
     } catch {
-      // fallback
+      // fail below
     }
+    throw new Error('Could not extract video from Streamable link.')
   }
 
-  // Generic Webpage OpenGraph / HTML5 Video Scraper
-  try {
-    const pageRes = await fetch(cleanUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-      },
-      cache: 'no-store',
-    })
-    const contentType = pageRes.headers.get('content-type') || ''
-    if (contentType.includes('video/') || contentType.includes('mpegurl')) {
-      return { directUrl: cleanUrl, title: '', thumbnail: '', sourceType: 'direct' }
-    }
+  // 6. Generic Webpage OpenGraph / HTML5 Video Scraper
+  const pageRes = await fetch(cleanUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+    },
+    cache: 'no-store',
+  })
+  const contentType = (pageRes.headers.get('content-type') || '').toLowerCase()
+  if (contentType.includes('video/') || contentType.includes('mpegurl')) {
+    return { directUrl: cleanUrl, title: '', thumbnail: '', sourceType: 'direct' }
+  }
 
-    if (contentType.includes('text/html')) {
-      const html = await pageRes.text()
-      const ogTitleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
-      const ogThumbMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
-      const ogVideoMatch =
-        html.match(/<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/i) ||
-        html.match(/<meta[^>]+name=["']twitter:player:stream["'][^>]+content=["']([^"']+)["']/i) ||
-        html.match(/<source[^>]+src=["']([^"']+\.(?:mp4|m3u8)[^"']*)["']/i) ||
-        html.match(/(https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?)/i)
+  if (contentType.includes('text/html')) {
+    const html = await pageRes.text()
+    const ogTitleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
+    const ogThumbMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+    const ogVideoMatch =
+      html.match(/<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:player:stream["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<source[^>]+src=["']([^"']+\.(?:mp4|m3u8)[^"']*)["']/i) ||
+      html.match(/(https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?)/i)
 
-      if (ogVideoMatch?.[1]) {
-        return {
-          directUrl: ogVideoMatch[1].replace(/&amp;/g, '&'),
-          title: (ogTitleMatch?.[1] || '').slice(0, 120),
-          thumbnail: ogThumbMatch?.[1] || '',
-          sourceType: 'webpage',
-        }
+    if (ogVideoMatch?.[1]) {
+      return {
+        directUrl: ogVideoMatch[1].replace(/&amp;/g, '&'),
+        title: (ogTitleMatch?.[1] || '').slice(0, 120),
+        thumbnail: ogThumbMatch?.[1] || '',
+        sourceType: 'webpage',
       }
     }
-  } catch {
-    // pass raw url
+
+    throw new Error('No direct video stream found on that webpage.')
   }
 
   return { directUrl: cleanUrl, title: '', thumbnail: '', sourceType: 'raw' }
@@ -292,22 +342,29 @@ async function getActiveDomain(hostType) {
   return (data?.domain || DEFAULT_DOMAINS[hostType] || 'https://vidara.so').replace(/\/+$/, '')
 }
 
-async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitle, fldId) {
+async function uploadToHostViaRelay(hostType, baseUrl, apiKey, targetMediaUrl, finalTitle, fldId) {
   if (targetMediaUrl.toLowerCase().includes('.m3u8')) {
     return { error: 'HLS .m3u8 skipped for binary relay' }
   }
 
   const MAX_BYTES = 45 * 1024 * 1024
-  const serverInfo = await fetch(
-    `${baseUrl}/upload/server?api_key=${encodeURIComponent(apiKey)}`,
-    { cache: 'no-store' }
-  ).then((r) => r.json())
+  const serverUrlEndpoint =
+    hostType === 'vidara'
+      ? `${baseUrl}/upload/server?api_key=${encodeURIComponent(apiKey)}`
+      : `${baseUrl}/upload/server?key=${encodeURIComponent(apiKey)}`
+
+  const serverInfo = await fetch(serverUrlEndpoint, { cache: 'no-store' })
+    .then((r) => r.json())
+    .catch(() => null)
 
   const uploadServer =
+    serverInfo?.data?.upload_server ||
     serverInfo?.result?.upload_server ||
+    serverInfo?.data?.url ||
     serverInfo?.result?.url ||
     serverInfo?.upload_server ||
-    (typeof serverInfo?.result === 'string' ? serverInfo.result : '')
+    (typeof serverInfo?.result === 'string' ? serverInfo.result : '') ||
+    (typeof serverInfo?.data === 'string' ? serverInfo.data : '')
 
   if (!uploadServer) {
     return { error: 'No upload_server returned', serverInfo }
@@ -319,12 +376,17 @@ async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitl
   })
 
   if (!mediaRes.ok) {
-    return { error: `Failed to download source (${mediaRes.status})` }
+    return { error: `Source download failed (HTTP ${mediaRes.status})` }
+  }
+
+  const ctype = (mediaRes.headers.get('content-type') || '').toLowerCase()
+  if (ctype.includes('text/html')) {
+    return { error: 'Resolved source returned HTML instead of video file' }
   }
 
   const arrayBuffer = await mediaRes.arrayBuffer()
   if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_BYTES) {
-    return { error: `File size ${arrayBuffer.byteLength} bytes out of relay bounds` }
+    return { error: `File size (${arrayBuffer.byteLength} bytes) out of 45MB relay limit` }
   }
 
   const formData = new FormData()
@@ -345,7 +407,7 @@ async function uploadToVidaraViaRelay(baseUrl, apiKey, targetMediaUrl, finalTitl
   try {
     uploadJson = JSON.parse(rawText)
   } catch {
-    return { error: `Relay upload server HTTP ${postRes.status}`, rawText: rawText.slice(0, 300) }
+    return { error: `Relay server HTTP ${postRes.status}`, rawText: rawText.slice(0, 300) }
   }
 
   const code = extractReturnedFilecode(uploadJson)
@@ -381,19 +443,26 @@ export async function GET(request) {
     const key = apiRow.api_key.trim()
 
     if (hostType === 'vidara') {
-      const statusRes = await fetch(
-        `${baseUrl}/video/status?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`,
-        { cache: 'no-store' }
-      ).then((r) => r.json()).catch(() => null)
+      const [statusRes, infoRes] = await Promise.all([
+        fetch(`${baseUrl}/video/status?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
+        fetch(`${baseUrl}/video/info?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
+      ])
 
-      const enc = statusRes?.result?.encodings?.[0]
-      const progress = Number(enc?.progress_percentage ?? statusRes?.result?.progress ?? 0)
-      const statusText = enc?.status || statusRes?.result?.status || 'processing'
+      const enc = statusRes?.result?.encodings?.[0] || statusRes?.data?.encodings?.[0]
+      const infoObj = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
+      const hasSize = Number(infoObj?.size || infoObj?.length || 0) > 0
+
+      const progress = Number(enc?.progress_percentage ?? statusRes?.result?.progress ?? (hasSize ? 100 : 0))
+      const statusText = enc?.status || statusRes?.result?.status || (hasSize ? 'ready' : 'processing')
       const ready =
         progress >= 100 ||
         String(statusText).toLowerCase() === 'completed' ||
         String(statusText).toLowerCase() === 'ready' ||
-        statusRes?.result?.encodings === null
+        (hasSize && (statusRes?.result?.encodings === null || statusRes?.data?.encodings === null))
 
       let renamed = false
       if (needsRename && title && title !== 'Remote Video') {
@@ -436,7 +505,8 @@ export async function GET(request) {
       const encItem = encOk ? (Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result) : null
       const infoItem = infoOk ? (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result) : null
 
-      const fileExists = Boolean(infoItem && (infoItem.file_code || infoItem.filecode || infoItem.file_title))
+      const fileLength = Number(infoItem?.file_length || infoItem?.length || infoItem?.file_size || 0)
+      const fileExists = Boolean(infoItem && fileLength > 0)
 
       const remStatus = String(remItem?.status || '').toLowerCase()
       const encStatus = String(encItem?.status || '').toLowerCase()
@@ -454,7 +524,6 @@ export async function GET(request) {
 
       const ready =
         fileExists ||
-        progress >= 100 ||
         encStatus === 'finished' ||
         encStatus === 'completed' ||
         encStatus === 'ready' ||
@@ -471,7 +540,6 @@ export async function GET(request) {
         if (editRes?.status === 200 || editRes?.msg === 'OK') {
           renamed = true
         } else {
-          // Fallback to /file/rename
           const renRes = await fetch(
             `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
             { cache: 'no-store' }
@@ -548,10 +616,10 @@ export async function POST(request) {
     let filecode = ''
     let relayDebug = null
 
-    if (hostType === 'vidara') {
-      // 1. Server Relay Upload
+    // 1. Try Server Relay Upload first for Vidara & Byse (sets exact filename, places in folder, never blocked by X.com!)
+    if (hostType === 'vidara' || hostType === 'byse') {
       try {
-        const relayResult = await uploadToVidaraViaRelay(baseUrl, key, targetMediaUrl, finalTitle, fldId)
+        const relayResult = await uploadToHostViaRelay(hostType, baseUrl, key, targetMediaUrl, finalTitle, fldId)
         relayDebug = relayResult
         if (relayResult?.filecode) {
           filecode = relayResult.filecode
@@ -560,41 +628,56 @@ export async function POST(request) {
       } catch (e) {
         relayDebug = { exception: e.message }
       }
+    }
 
-      // 2. Fallback to official /upload/url (only api_key & url, no fld_id!)
-      if (!filecode) {
+    // 2. Fallback to Remote URL Upload if > 45MB, .m3u8, or relay unavailable
+    if (!filecode) {
+      if (hostType === 'vidara') {
         const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
         uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
         filecode = extractReturnedFilecode(uploadRes)
+      } else if (hostType === 'byse') {
+        const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+          fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+        }`
+        uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+        filecode = extractReturnedFilecode(uploadRes)
+      } else {
+        const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+          fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+        }`
+        uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+        filecode = extractReturnedFilecode(uploadRes)
       }
+    }
 
-      if (filecode) {
-        if (finalTitle && finalTitle !== 'Remote Video') {
-          await fetch(
-            `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(finalTitle)}`,
-            { cache: 'no-store' }
-          ).catch(() => {})
-        }
-        if (fldId && fldId !== '0') {
-          await fetch(
-            `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
-            { cache: 'no-store' }
-          ).catch(() => {})
-        }
+    // 3. Enforce rename & folder move immediately when filecode is returned
+    if (filecode && hostType === 'vidara') {
+      if (finalTitle && finalTitle !== 'Remote Video') {
+        await fetch(
+          `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(finalTitle)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
       }
-    } else if (hostType === 'byse') {
-      // Clean /remote/add (matching Test 1 that worked!)
-      const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
-        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
-      }`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-      filecode = extractReturnedFilecode(uploadRes)
-    } else {
-      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
-        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
-      }`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
-      filecode = extractReturnedFilecode(uploadRes)
+      if (fldId && fldId !== '0') {
+        await fetch(
+          `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
+    } else if (filecode && hostType === 'byse') {
+      if (finalTitle && finalTitle !== 'Remote Video') {
+        await fetch(
+          `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(finalTitle)}&title=${encodeURIComponent(finalTitle)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
+      if (fldId && fldId !== '0') {
+        await fetch(
+          `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
     }
 
     if (!filecode) {
@@ -604,7 +687,7 @@ export async function POST(request) {
             uploadRes?.msg && uploadRes.msg !== 'OK'
               ? uploadRes.msg
               : uploadRes?.message || uploadRes?.error || 'Host did not return a filecode',
-          debug: { relayDebug, urlUploadRes: uploadRes },
+          debug: { resolvedUrl: targetMediaUrl, relayDebug, urlUploadRes: uploadRes },
         },
         { status: 400 }
       )
