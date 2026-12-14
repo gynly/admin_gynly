@@ -17,6 +17,7 @@ import {
   Bookmark,
   SearchX,
   SlidersHorizontal,
+  Film,
 } from 'lucide-react'
 
 function AdminHomeContent() {
@@ -25,10 +26,10 @@ function AdminHomeContent() {
 
   const [videos, setVideos] = useState<VideoItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [dbError, setDbError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isMenuOpen, setIsMenuOpen] = useState(false)
 
-  // Multi-select state
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [modalTab, setModalTab] = useState<'menu' | 'delete' | 'model' | 'tags' | 'bookmark'>('menu')
@@ -40,12 +41,16 @@ function AdminHomeContent() {
     setLoading(true)
     try {
       const res = await fetch('/api/videos')
-      if (res.ok) {
-        const data = await res.json()
-        if (Array.isArray(data)) setVideos(data)
+      const data = await res.json()
+      if (!res.ok) {
+        setDbError(data?.error || `HTTP ${res.status} error from /api/videos`)
+      } else if (Array.isArray(data)) {
+        setVideos(data)
+        setDbError(null)
       }
     } catch (e) {
       console.error('Fetch Videos Error:', e)
+      setDbError('Network error while connecting to /api/videos')
     }
     setLoading(false)
   }
@@ -111,7 +116,12 @@ function AdminHomeContent() {
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
       <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
-        {/* Toolbar Header */}
+        {dbError && (
+          <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+            Supabase Error: {dbError}
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 mb-4">
           <div>
             <h1 className="text-sm sm:text-base font-bold text-slate-900">
@@ -136,7 +146,6 @@ function AdminHomeContent() {
           </button>
         </div>
 
-        {/* Video Grid: Strictly 2 per row */}
         {loading ? (
           <div className="grid grid-cols-2 gap-3 sm:gap-5">
             {[...Array(6)].map((_, i) => (
@@ -156,9 +165,6 @@ function AdminHomeContent() {
           <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-5">
             {paginatedVideos.map((video) => {
               const isSelected = selectedIds.includes(video.id)
-              const thumbUrl =
-                video.thumbnail_url ||
-                'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?w=640&fit=crop&q=80'
 
               return (
                 <div
@@ -169,13 +175,19 @@ function AdminHomeContent() {
                   }`}
                 >
                   <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-100">
-                    <img
-                      src={thumbUrl}
-                      alt={video.title}
-                      className="w-full h-full object-cover"
-                    />
+                    {video.thumbnail_url ? (
+                      <img
+                        src={video.thumbnail_url}
+                        alt={video.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1">
+                        <Film className="w-5 h-5 opacity-60" />
+                        <span className="text-[10px]">Processing</span>
+                      </div>
+                    )}
 
-                    {/* Multi-Select Checkbox Badge */}
                     <div
                       className={`absolute top-2 left-2 w-6 h-6 rounded-md flex items-center justify-center border transition shadow-sm ${
                         isSelected
@@ -186,14 +198,12 @@ function AdminHomeContent() {
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
                     </div>
 
-                    {/* Bookmarked Pill */}
                     {video.is_bookmarked && (
                       <span className="absolute top-2 right-2 bg-emerald-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
                         Bookmarked
                       </span>
                     )}
 
-                    {/* Duration Badge */}
                     <span className="absolute bottom-1.5 right-1.5 bg-black/75 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded font-mono">
                       {video.duration || 'HD'}
                     </span>
@@ -214,7 +224,6 @@ function AdminHomeContent() {
           </div>
         )}
 
-        {/* Next / Prev Page Pagination (No Footer) */}
         {filteredVideos.length > 0 && (
           <div className="flex justify-center items-center gap-3 mt-8">
             <button
@@ -244,7 +253,6 @@ function AdminHomeContent() {
         )}
       </main>
 
-      {/* FLOATING MULTI-SELECT BAR */}
       {selectedIds.length > 0 && (
         <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center">
           <div className="bg-[#182238] text-white rounded-2xl shadow-2xl px-3.5 py-2.5 flex items-center gap-2 max-w-xl w-full justify-between">

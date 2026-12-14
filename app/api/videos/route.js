@@ -3,29 +3,193 @@ import { supabase } from '../../../utils/supabase'
 
 export const dynamic = 'force-dynamic'
 
+const thumbCache = globalThis.__adminThumbCache || (globalThis.__adminThumbCache = new Map())
+const CACHE_TTL_MS = 10 * 60 * 1000
+
+function healNestedUrl(rawUrl) {
+  const s = (rawUrl || '').trim()
+  const lastHttp = s.lastIndexOf('http')
+  if (lastHttp > 0) return s.slice(lastHttp)
+  return s
+}
+
+function extractFileCode(url) {
+  if (!url) return ''
+  const clean = url.trim().split('?')[0]
+  const match = clean.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
+  if (match?.[1]) return match[1]
+  const parts = clean.split('/').filter(Boolean)
+  return parts[parts.length - 1] || ''
+}
+
+function formatDuration(raw, isVidara = false) {
+  if (!raw) return ''
+  if (typeof raw === 'string' && raw.includes(':')) return raw.trim()
+  let num = Number(raw)
+  if (!num || isNaN(num) || num <= 0) return ''
+  if (isVidara && num < 300) num = Math.round(num * 60)
+  const hrs = Math.floor(num / 3600)
+  const mins = Math.floor((num % 3600) / 60)
+  const secs = Math.floor(num % 60)
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+function detectHostType(url, knownHostnames) {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    if (knownHostnames[host]) return knownHostnames[host]
+    if (host.includes('vidara')) return 'vidara'
+    if (host.includes('byse')) return 'byse'
+    if (host.includes('lulu')) return 'lulu'
+  } catch {
+    // ignore
+  }
+  return ''
+}
+
+async function fetchLiveHostMeta(url, hostType, apiRow) {
+  const filecode = extractFileCode(url)
+  if (!filecode) return null
+
+  const cacheKey = `${hostType}:${filecode}`
+  const cached = thumbCache.get(cacheKey)
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS && cached.thumbnail) {
+    return cached
+  }
+
+  let thumbnail = ''
+  let duration = ''
+
+  try {
+    if (hostType === 'vidara') {
+      if (apiRow?.api_key) {
+        const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
+        const res = await fetch(
+          `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(filecode)}`,
+          { signal: AbortSignal.timeout(2500), cache: 'no-store' }
+        ).then((r) => r.json()).catch(() => null)
+
+        const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
+        thumbnail = info?.thumbnail || info?.splash_img || info?.single_img || ''
+        duration = formatDuration(info?.length || info?.duration, true)
+      }
+
+      if (!thumbnail) {
+        const streamRes = await fetch('https://vidara.so/api/stream', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Mozilla/5.0',
+            Referer: `https://vidara.so/e/${filecode}`,
+          },
+          body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
+          signal: AbortSignal.timeout(2500),
+          cache: 'no-store',
+        }).then((r) => r.json()).catch(() => null)
+
+        if (streamRes?.thumbnail) thumbnail = streamRes.thumbnail
+      }
+    } else if ((hostType === 'byse' || hostType === 'lulu') && apiRow?.api_key) {
+      const base = (apiRow.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
+      const res = await fetch(
+        `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+        { signal: AbortSignal.timeout(2500), cache: 'no-store' }
+      ).then((r) => r.json()).catch(() => null)
+
+      const info = Array.isArray(res?.result) ? res.result[0] : res?.result
+      thumbnail = info?.file_splash_image || info?.file_single_img || info?.thumbnail || ''
+      duration = formatDuration(info?.file_length || info?.length, false)
+    }
+  } catch {
+    // ignore timeout
+  }
+
+  if (thumbnail || duration) {
+    const entry = { thumbnail, duration, ts: Date.now() }
+    if (thumbnail) thumbCache.set(cacheKey, entry)
+    return entry
+  }
+  return null
+}
+
+async function enrichVideo(video, domainRows, apiRows) {
+  const knownHostnames = {}
+  if (Array.isArray(domainRows)) {
+    for (const row of domainRows) {
+      try {
+        const host = new URL((row.domain || '').trim()).hostname.toLowerCase()
+        knownHostnames[host] = (row.host_type || '').toLowerCase()
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const apiByType = {}
+  if (Array.isArray(apiRows)) {
+    for (const api of apiRows) {
+      const type = (api.host_type || '').toLowerCase()
+      if (api.is_active && !apiByType[type]) apiByType[type] = api
+    }
+  }
+
+  const urls = (video.video_url || '').split(',').map((u) => healNestedUrl(u)).filter(Boolean)
+  let liveThumb = (video.thumbnail_url || '').trim()
+  if (liveThumb.includes('unsplash.com')) liveThumb = ''
+  let liveDuration = (video.duration || '').trim()
+
+  if (!liveThumb || !liveDuration || liveDuration === 'HD') {
+    for (const u of urls) {
+      const type = detectHostType(u, knownHostnames)
+      if (!type) continue
+      const meta = await fetchLiveHostMeta(u, type, apiByType[type])
+      if (meta?.thumbnail && !liveThumb) liveThumb = meta.thumbnail
+      if (meta?.duration && (!liveDuration || liveDuration === 'HD')) liveDuration = meta.duration
+      if (liveThumb && liveDuration && liveDuration !== 'HD') break
+    }
+  }
+
+  return {
+    ...video,
+    thumbnail_url: liveThumb,
+    duration: liveDuration || 'HD',
+  }
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
     const videoId = searchParams.get('id')
-    
+
+    const [domainsRes, apisRes] = await Promise.all([
+      supabase.from('host_domains').select('domain, host_type, is_active'),
+      supabase.from('host_apis').select('label, host_type, api_key, base_url, is_active'),
+    ])
+    const domainRows = domainsRes.data || []
+    const apiRows = apisRes.data || []
+
     if (videoId) {
       const { data, error } = await supabase
         .from('videos')
         .select('*')
         .eq('id', videoId)
         .single()
-      
+
       if (error) throw error
-      return NextResponse.json(data)
+      return NextResponse.json(await enrichVideo(data, domainRows, apiRows))
     }
-    
+
     const { data, error } = await supabase
       .from('videos')
       .select('*')
       .order('created_at', { ascending: false })
-    
+
     if (error) throw error
-    return NextResponse.json(data || [])
+    const enriched = await Promise.all((data || []).map((v) => enrichVideo(v, domainRows, apiRows)))
+    return NextResponse.json(enriched)
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
@@ -35,7 +199,7 @@ export async function POST(request) {
   try {
     const body = await request.json()
     const items = Array.isArray(body) ? body : [body]
-    
+
     const cleaned = items.map((v) => ({
       title: (v.title || 'Untitled Video').trim(),
       description: v.description || '',
@@ -47,12 +211,12 @@ export async function POST(request) {
       section: v.section || 'gay',
       views: Number(v.views) || 0,
     }))
-    
+
     const { data, error } = await supabase
       .from('videos')
       .insert(cleaned)
       .select()
-    
+
     if (error) throw error
     return NextResponse.json({ success: true, data })
   } catch (error) {
@@ -63,58 +227,56 @@ export async function POST(request) {
 export async function PATCH(request) {
   try {
     const body = await request.json()
-    
-    // BULK ACTION MODE
+
     if (Array.isArray(body.ids) && body.ids.length > 0) {
       const { ids, action, model, tags } = body
-      
+
       if (action === 'set_model') {
         const cleanModel = (model || '').trim()
         const { error } = await supabase
           .from('videos')
           .update({ model: cleanModel })
           .in('id', ids)
-        
+
         if (error) throw error
-        
-        // Ensure model also exists in models table if non-empty
+
         if (cleanModel) {
           const { data: existingModel } = await supabase
             .from('models')
             .select('id')
             .ilike('name', cleanModel)
             .maybeSingle()
-          
+
           if (!existingModel) {
             await supabase.from('models').insert({ name: cleanModel })
           }
         }
-        
+
         return NextResponse.json({ success: true, updated: ids.length })
       }
-      
+
       if (action === 'add_tags') {
         const incomingTags = (tags || '')
           .split(',')
           .map((t) => t.trim())
           .filter(Boolean)
-        
+
         if (incomingTags.length === 0) {
           return NextResponse.json({ error: 'No valid tags provided' }, { status: 400 })
         }
-        
+
         const { data: currentRows, error: fetchErr } = await supabase
           .from('videos')
           .select('id, tags')
           .in('id', ids)
-        
+
         if (fetchErr) throw fetchErr
-        
+
         for (const row of currentRows || []) {
-          const existingList = row.tags ?
-            row.tags.split(',').map((t) => t.trim()).filter(Boolean) :
-            []
-          
+          const existingList = row.tags
+            ? row.tags.split(',').map((t) => t.trim()).filter(Boolean)
+            : []
+
           const lowerSet = new Set(existingList.map((t) => t.toLowerCase()))
           for (const newTag of incomingTags) {
             if (!lowerSet.has(newTag.toLowerCase())) {
@@ -122,28 +284,27 @@ export async function PATCH(request) {
               lowerSet.add(newTag.toLowerCase())
             }
           }
-          
+
           await supabase
             .from('videos')
             .update({ tags: existingList.join(', ') })
             .eq('id', row.id)
         }
-        
+
         return NextResponse.json({ success: true, updated: ids.length })
       }
-      
+
       if (action === 'mark_bookmarked') {
         const { error } = await supabase
           .from('videos')
           .update({ is_bookmarked: true })
           .in('id', ids)
-        
+
         if (error) throw error
         return NextResponse.json({ success: true, updated: ids.length })
       }
     }
-    
-    // SINGLE VIDEO EDIT MODE
+
     if (body.id) {
       const updates = {}
       if (body.title !== undefined) updates.title = body.title
@@ -155,18 +316,18 @@ export async function PATCH(request) {
       if (body.tags !== undefined) updates.tags = body.tags
       if (body.section !== undefined) updates.section = body.section
       if (body.is_bookmarked !== undefined) updates.is_bookmarked = body.is_bookmarked
-      
+
       const { data, error } = await supabase
         .from('videos')
         .update(updates)
         .eq('id', body.id)
         .select()
         .single()
-      
+
       if (error) throw error
       return NextResponse.json({ success: true, data })
     }
-    
+
     return NextResponse.json({ error: 'Invalid PATCH payload' }, { status: 400 })
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -177,20 +338,20 @@ export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url)
     const singleId = searchParams.get('id')
-    
+
     if (singleId) {
       const { error } = await supabase.from('videos').delete().eq('id', singleId)
       if (error) throw error
       return NextResponse.json({ success: true, deleted: 1 })
     }
-    
+
     const body = await request.json().catch(() => ({}))
     if (Array.isArray(body.ids) && body.ids.length > 0) {
       const { error } = await supabase.from('videos').delete().in('id', body.ids)
       if (error) throw error
       return NextResponse.json({ success: true, deleted: body.ids.length })
     }
-    
+
     return NextResponse.json({ error: 'Missing video id(s)' }, { status: 400 })
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })

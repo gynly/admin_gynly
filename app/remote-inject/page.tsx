@@ -182,7 +182,6 @@ export default function RemoteInjectPage() {
     setCreatingFolder(false)
   }
 
-  // Live Status Polling + Clean Vidara Thumbnail / Byse Slug Sync
   useEffect(() => {
     const activeJobs = jobs.filter(
       (j) => (j.status === 'processing' || (j.status === 'ready' && !j.renamed)) && j.filecode
@@ -334,7 +333,6 @@ export default function RemoteInjectPage() {
         ...prev,
       ])
 
-      // Sort so Vidara runs first, then Byse
       const sortedApiIds = [...selectedApiIds].sort((a, b) => {
         const ha = hostApis.find((x) => x.id === a)?.host_type || ''
         const hb = hostApis.find((x) => x.id === b)?.host_type || ''
@@ -353,7 +351,7 @@ export default function RemoteInjectPage() {
     setCustomTitle('')
   }
 
-  // Publish COMBINED group as 1 video (Server 1 = Vidara, Server 2 = Byse, Thumbnail = Vidara)
+  // Publish COMBINED group as 1 video (Server 1 = Vidara, Server 2 = Byse, Live Thumbnail via Route!)
   const handlePublishGroup = async (group: InjectGroup) => {
     const groupJobs = jobs.filter((j) => j.groupId === group.groupId && j.embedUrl)
     if (groupJobs.length === 0) return
@@ -362,7 +360,6 @@ export default function RemoteInjectPage() {
     const byseJob = groupJobs.find((j) => j.hostType === 'byse')
     const otherJobs = groupJobs.filter((j) => j.hostType !== 'vidara' && j.hostType !== 'byse')
 
-    // Server 1 ALWAYS Vidara if present, then Byse, then any others
     const orderedUrls = [
       ...(vidaraJob?.embedUrl ? [vidaraJob.embedUrl] : []),
       ...(byseJob?.embedUrl ? [byseJob.embedUrl] : []),
@@ -375,13 +372,6 @@ export default function RemoteInjectPage() {
       byseJob?.title ||
       groupJobs[0]?.title ||
       'Remote Uploaded Video'
-
-    // Strictly prefer Vidara's clean thumbnail (avoid Byse blue overlay)
-    const finalThumb =
-      vidaraJob?.thumbnail ||
-      groupJobs.find((j) => j.thumbnail && j.hostType !== 'byse')?.thumbnail ||
-      byseJob?.thumbnail ||
-      ''
 
     const finalDuration = vidaraJob?.duration || byseJob?.duration || 'HD'
 
@@ -396,7 +386,7 @@ export default function RemoteInjectPage() {
         body: JSON.stringify({
           title: finalTitle,
           video_url: orderedUrls.join(','),
-          thumbnail_url: finalThumb,
+          thumbnail_url: '', // Live-fetched dynamically from host via /api/videos (0 Supabase storage!)
           duration: finalDuration,
           section: 'gay',
         }),
@@ -461,7 +451,6 @@ export default function RemoteInjectPage() {
           </p>
         </div>
 
-        {/* Warning if rotated Embed Domains aren't configured yet */}
         {(!hasActiveVidaraDom || !hasActiveByseDom) && (
           <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
@@ -681,7 +670,6 @@ export default function RemoteInjectPage() {
           </form>
         )}
 
-        {/* COMBINED GROUP INJECTION QUEUE */}
         {filteredGroups.length > 0 && (
           <div className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -707,7 +695,6 @@ export default function RemoteInjectPage() {
                     key={group.groupId}
                     className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3 shadow-xs"
                   >
-                    {/* Group Header + Single Combined Publish Button */}
                     <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
                       <div className="min-w-0">
                         <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
@@ -755,7 +742,6 @@ export default function RemoteInjectPage() {
                       </div>
                     </div>
 
-                    {/* Individual Host Status Rows inside the Group */}
                     <div className="space-y-2">
                       {groupJobs.map((job) => (
                         <div
