@@ -17,6 +17,7 @@ import {
   Plus,
   ExternalLink,
   X,
+  ChevronDown,
 } from 'lucide-react'
 
 interface HostApiItem {
@@ -57,6 +58,7 @@ export default function RemoteInjectPage() {
   const [foldersByApi, setFoldersByApi] = useState<Record<number, HostFolder[]>>({})
   const [loadingFoldersByApi, setLoadingFoldersByApi] = useState<Record<number, boolean>>({})
   const [selectedFolderByApi, setSelectedFolderByApi] = useState<Record<number, string>>({})
+  const [openDropdownApiId, setOpenDropdownApiId] = useState<number | null>(null)
 
   // Create Folder Modal State
   const [folderModalApi, setFolderModalApi] = useState<HostApiItem | null>(null)
@@ -86,6 +88,18 @@ export default function RemoteInjectPage() {
         }
       })
       .catch(() => {})
+  }, [])
+
+  // Close open folder dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (!target.closest('[data-folder-dropdown]')) {
+        setOpenDropdownApiId(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
   const loadFolders = async (apiId: number) => {
@@ -322,7 +336,7 @@ export default function RemoteInjectPage() {
             onSubmit={handleStartInject}
             className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-4 mb-6"
           >
-            {/* Target Hosts Multi-Picker + Modern Scrollable Folder Explorer */}
+            {/* Target Hosts Multi-Picker + Modern Dropdown Folder Selector */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-2">
                 Select Target Hosts & Destination Folder
@@ -332,12 +346,17 @@ export default function RemoteInjectPage() {
                   const isChecked = selectedApiIds.includes(api.id)
                   const folders = foldersByApi[api.id] || []
                   const activeFldId = selectedFolderByApi[api.id] || '0'
+                  const activeFolderObj = folders.find((f) => f.fld_id === activeFldId)
+                  const activeFolderName =
+                    activeFldId === '0' ? 'Root Folder' : activeFolderObj?.name || 'Root Folder'
                   const isFoldersLoading = loadingFoldersByApi[api.id]
+                  const isDropdownOpen = openDropdownApiId === api.id
 
                   return (
                     <div
                       key={api.id}
-                      className={`p-3 rounded-xl border transition ${
+                      data-folder-dropdown
+                      className={`p-3 rounded-xl border transition relative ${
                         isChecked
                           ? 'bg-white border-[#182238] shadow-sm'
                           : 'bg-slate-100/60 border-slate-200 opacity-75'
@@ -384,61 +403,90 @@ export default function RemoteInjectPage() {
                         </div>
                       </div>
 
-                      {/* Modern Scrollable Folder Picker */}
+                      {/* Compact Modern Dropdown Trigger */}
                       {isChecked && (
-                        <div className="mt-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-1.5 max-h-36 overflow-y-auto modern-scroll space-y-1">
+                        <div className="mt-2.5 relative">
                           <button
                             type="button"
                             onClick={() =>
-                              setSelectedFolderByApi((prev) => ({ ...prev, [api.id]: '0' }))
+                              setOpenDropdownApiId(isDropdownOpen ? null : api.id)
                             }
-                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                              activeFldId === '0'
-                                ? 'bg-[#182238] text-white shadow-xs'
-                                : 'text-slate-700 hover:bg-white'
-                            }`}
+                            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800 transition cursor-pointer"
                           >
                             <span className="flex items-center gap-2 truncate">
-                              {activeFldId === '0' ? (
-                                <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
-                              ) : (
-                                <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                              )}
-                              Root Folder
+                              <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              <span className="truncate">{activeFolderName}</span>
                             </span>
-                            {activeFldId === '0' && <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />}
+                            <ChevronDown
+                              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                                isDropdownOpen ? 'rotate-180' : ''
+                              }`}
+                            />
                           </button>
 
-                          {folders.map((fl) => {
-                            const isActive = activeFldId === fl.fld_id
-                            return (
+                          {/* Floating Scrollable Dropdown Menu */}
+                          {isDropdownOpen && (
+                            <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
                               <button
-                                key={fl.fld_id}
                                 type="button"
-                                onClick={() =>
-                                  setSelectedFolderByApi((prev) => ({
-                                    ...prev,
-                                    [api.id]: fl.fld_id,
-                                  }))
-                                }
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                                  isActive
-                                    ? 'bg-[#182238] text-white shadow-xs'
-                                    : 'text-slate-700 hover:bg-white'
+                                onClick={() => {
+                                  setSelectedFolderByApi((prev) => ({ ...prev, [api.id]: '0' }))
+                                  setOpenDropdownApiId(null)
+                                }}
+                                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                  activeFldId === '0'
+                                    ? 'bg-[#182238] text-white'
+                                    : 'text-slate-700 hover:bg-slate-100'
                                 }`}
                               >
                                 <span className="flex items-center gap-2 truncate">
-                                  {isActive ? (
+                                  {activeFldId === '0' ? (
                                     <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
                                   ) : (
                                     <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                                   )}
-                                  <span className="truncate">{fl.name}</span>
+                                  Root Folder
                                 </span>
-                                {isActive && <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />}
+                                {activeFldId === '0' && (
+                                  <Check className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                )}
                               </button>
-                            )
-                          })}
+
+                              {folders.map((fl) => {
+                                const isActive = activeFldId === fl.fld_id
+                                return (
+                                  <button
+                                    key={fl.fld_id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedFolderByApi((prev) => ({
+                                        ...prev,
+                                        [api.id]: fl.fld_id,
+                                      }))
+                                      setOpenDropdownApiId(null)
+                                    }}
+                                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                      isActive
+                                        ? 'bg-[#182238] text-white'
+                                        : 'text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2 truncate">
+                                      {isActive ? (
+                                        <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                      ) : (
+                                        <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                      )}
+                                      <span className="truncate">{fl.name}</span>
+                                    </span>
+                                    {isActive && (
+                                      <Check className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
