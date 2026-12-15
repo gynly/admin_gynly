@@ -11,6 +11,7 @@ import {
   Edit3,
   Trash2,
   FolderInput,
+  ArrowLeft,
   RefreshCw,
   ExternalLink,
   Copy,
