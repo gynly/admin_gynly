@@ -2,36 +2,35 @@
 @tailwind components;
 @tailwind utilities;
 
+html,
 body {
-  background-color: #ffffff;
-  color: #0f172a;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   margin: 0;
 }
 
 @layer components {
   .video-grid {
-    @apply grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-4;
+    @apply grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-4 sm:gap-x-4 sm:gap-y-5;
   }
   
   .video-grid-4 {
-    @apply grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-4 sm:gap-4;
+    @apply grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-4 sm:gap-x-4 sm:gap-y-5;
   }
   
   .video-card {
-    @apply cursor-pointer flex flex-col rounded-lg transition;
+    @apply cursor-pointer flex flex-col min-w-0 rounded-md transition;
   }
   
   .video-card-selected {
-    @apply ring-2 ring-[#EE6C4D] ring-offset-2;
+    @apply ring-2 ring-[#EE6C4D] ring-offset-2 ring-offset-white dark:ring-offset-[#0B0E14];
   }
   
   .video-thumb {
-    @apply relative aspect-video w-full rounded-lg overflow-hidden bg-slate-100;
+    @apply relative aspect-video w-full rounded-md overflow-hidden bg-slate-100 dark:bg-[#161920];
   }
   
   .video-thumb-img {
-    @apply w-full h-full object-cover;
+    @apply w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03];
   }
   
   .video-check {
@@ -47,19 +46,24 @@ body {
   }
   
   .video-duration {
-    @apply absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[11px] font-medium px-1.5 py-0.5 rounded font-mono leading-none;
+    @apply absolute bottom-1.5 right-1.5 bg-black/75 text-white text-[11px] font-medium px-1.5 py-0.5 rounded-[4px] leading-none tabular-nums;
   }
   
   .video-meta {
-    @apply pt-1.5 flex flex-col;
+    @apply pt-1.5 flex flex-col min-w-0;
   }
   
   .video-title {
-    @apply text-[13px] font-medium text-slate-900 leading-[1.35] line-clamp-2;
+    @apply text-[13px] font-normal leading-[1.35] text-slate-900 dark:text-zinc-200 truncate transition-colors;
   }
   
   .video-subtext {
-    @apply text-[11px] text-slate-500 mt-0.5 leading-tight truncate;
+    @apply flex items-center gap-1.5 text-[11px] font-normal leading-[1.3] text-slate-500 dark:text-zinc-400 mt-1 min-w-0;
+  }
+  
+  /* Solid Maroon Model Pill (No gradient, no border) */
+  .video-model-pill {
+    @apply inline-flex items-center px-1.5 py-[1px] rounded-[4px] text-[10.5px] font-medium text-white bg-[#800020] shrink-0 max-w-[96px] sm:max-w-[120px] truncate;
   }
 }
 
@@ -75,6 +79,10 @@ body {
 .modern-scroll::-webkit-scrollbar-thumb {
   background: #cbd5e1;
   border-radius: 9999px;
+}
+
+.dark .modern-scroll::-webkit-scrollbar-thumb {
+  background: #334155;
 }
 
 .modern-scroll::-webkit-scrollbar-thumb:hover {

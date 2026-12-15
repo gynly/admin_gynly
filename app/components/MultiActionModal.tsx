@@ -72,6 +72,29 @@ interface MultiActionModalProps {
   onSuccess: () => void
 }
 
+function parseTagsList(raw?: string | null): string[] {
+  if (!raw) return []
+  return raw
+    .split(',')
+    .map((t) => t.trim().replace(/^#/, ''))
+    .filter(Boolean)
+}
+
+function toggleCategoryTagInCsv(currentCsv: string, targetCategory: 'gay' | 'straight'): string {
+  const parts = parseTagsList(currentCsv).filter((t) => {
+    const l = t.toLowerCase()
+    return l !== 'gay' && l !== 'straight' && l !== 'str8'
+  })
+  return [targetCategory, ...parts].join(', ')
+}
+
+function appendTagToCsv(currentCsv: string, tagToAdd: string): string {
+  const list = parseTagsList(currentCsv)
+  const exists = list.some((t) => t.toLowerCase() === tagToAdd.toLowerCase())
+  if (exists) return list.join(', ')
+  return [...list, tagToAdd].join(', ')
+}
+
 export default function MultiActionModal({
   isOpen,
   onClose,
@@ -86,11 +109,14 @@ export default function MultiActionModal({
   const [models, setModels] = useState<ModelItem[]>([])
   const [modelInput, setModelInput] = useState('')
   const [tagsInput, setTagsInput] = useState('')
+  const [tagSaveMode, setTagSaveMode] = useState<'replace' | 'append'>('replace')
 
   // Edit Video Details State
   const [editTitle, setEditTitle] = useState('')
   const [editVideoUrl, setEditVideoUrl] = useState('')
   const [editThumbUrl, setEditThumbUrl] = useState('')
+  const [editModel, setEditModel] = useState('')
+  const [editTags, setEditTags] = useState('')
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
   const [workingOnNotice, setWorkingOnNotice] = useState(false)
@@ -112,6 +138,14 @@ export default function MultiActionModal({
   const [savingChannel, setSavingChannel] = useState(false)
 
   const singleVideo = selectedVideos.length === 1 ? selectedVideos[0] : null
+
+  const existingTagsAcrossSelected = Array.from(
+    new Map(
+      selectedVideos
+        .flatMap((v) => parseTagsList(v.tags))
+        .map((t) => [t.toLowerCase(), t])
+    ).values()
+  )
 
   const checkVideoServerStatuses = async (urlsCsv: string) => {
     if (!urlsCsv.trim()) {
@@ -138,15 +172,45 @@ export default function MultiActionModal({
     setMvProgress('')
     setWorkingOnNotice(false)
 
+    // Pre-populate model & tags based on selection
     if (selectedVideos.length === 1) {
       const v = selectedVideos[0]
       setEditTitle(v.title || '')
       setEditVideoUrl(v.video_url || '')
       setEditThumbUrl(v.thumbnail_url || '')
+      setEditModel(v.model || '')
+      setEditTags(v.tags || '')
+      setModelInput(v.model || '')
+      setTagsInput(v.tags || '')
+      setTagSaveMode('replace')
       setServerStatuses([])
       if (initialTab === 'edit') {
         checkVideoServerStatuses(v.video_url || '')
       }
+    } else if (selectedVideos.length > 1) {
+      const uniqueModels = Array.from(
+        new Set(selectedVideos.map((v) => (v.model || '').trim()).filter(Boolean))
+      )
+      setModelInput(uniqueModels.length === 1 ? uniqueModels[0] : '')
+
+      // Populate tags shared by all selected videos, or all existing tags if none in common
+      const perVideoSets = selectedVideos.map(
+        (v) => new Set(parseTagsList(v.tags).map((t) => t.toLowerCase()))
+      )
+      const firstTags = parseTagsList(selectedVideos[0]?.tags)
+      const commonTags = firstTags.filter((t) =>
+        perVideoSets.every((s) => s.has(t.toLowerCase()))
+      )
+      const uniqueTags = Array.from(
+        new Map(
+          selectedVideos
+            .flatMap((v) => parseTagsList(v.tags))
+            .map((t) => [t.toLowerCase(), t])
+        ).values()
+      )
+
+      setTagsInput((commonTags.length > 0 ? commonTags : uniqueTags).join(', '))
+      setTagSaveMode('append')
     }
 
     const savedDomain = localStorage.getItem('gaynly_client_domain')
@@ -198,6 +262,10 @@ export default function MultiActionModal({
     setBusy(true)
     setStatusMsg(null)
 
+    const tagParts = parseTagsList(editTags).map((t) => t.toLowerCase())
+    const inferredSection =
+      tagParts.includes('straight') || tagParts.includes('str8') ? 'straight' : 'gay'
+
     try {
       const res = await fetch('/api/videos', {
         method: 'PATCH',
@@ -207,6 +275,9 @@ export default function MultiActionModal({
           title: editTitle.trim(),
           video_url: editVideoUrl.trim(),
           thumbnail_url: editThumbUrl.trim(),
+          model: editModel.trim(),
+          tags: editTags.trim(),
+          section: inferredSection,
         }),
       })
       const data = await res.json()
@@ -224,10 +295,6 @@ export default function MultiActionModal({
   }
 
   const handleReuploadToVidara = async () => {
-    // TODO: Connect to GitHub Actions workflow trigger (/api/video-status POST)
-    // 1. Pass videoId and active Byse URL
-    // 2. GitHub runner extracts raw link from Byse -> remote upload to Vidara
-    // 3. Auto-update Supabase video_url with new Vidara embed link
     setWorkingOnNotice(true)
     setStatusMsg({
       type: 'info',
@@ -278,8 +345,8 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  const handleAddTags = async () => {
-    if (!tagsInput.trim()) return
+  const handleSaveTags = async () => {
+    if (tagSaveMode === 'append' && !tagsInput.trim()) return
     setBusy(true)
     setStatusMsg(null)
     try {
@@ -288,16 +355,16 @@ export default function MultiActionModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ids: selectedIds,
-          action: 'add_tags',
+          action: tagSaveMode === 'replace' ? 'set_tags' : 'add_tags',
           tags: tagsInput.trim(),
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to add tags')
+      if (!res.ok) throw new Error(data.error || 'Failed to save tags')
       onSuccess()
       onClose()
     } catch (e) {
-      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to add tags' })
+      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to save tags' })
     }
     setBusy(false)
   }
@@ -435,7 +502,6 @@ export default function MultiActionModal({
     onClose()
   }
 
-  // Status evaluation for Edit Tab
   const vidaraServer = serverStatuses.find((s) => s.hostType === 'vidara')
   const byseServer = serverStatuses.find((s) => s.hostType === 'byse')
   const isVidaraInactiveAndByseActive =
@@ -446,19 +512,19 @@ export default function MultiActionModal({
     serverStatuses.every((s) => s.active === false)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 select-none">
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto modern-scroll">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
+      <div className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto modern-scroll">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10 mb-4">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Bulk Actions ({selectedVideos.length} selected)
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-400 dark:text-zinc-500">
               {tab === 'menu' && 'Choose an action to apply'}
-              {tab === 'edit' && 'Edit title, links & check host status'}
+              {tab === 'edit' && 'Edit title, tags, links & check host status'}
               {tab === 'delete' && 'Confirm permanent deletion'}
               {tab === 'model' && 'Assign performer / model'}
-              {tab === 'tags' && 'Append tags to selected videos'}
+              {tab === 'tags' && (selectedVideos.length === 1 ? 'Edit video tags' : 'Update tags on selected videos')}
               {tab === 'bookmark' && 'Syndicate to MyVidster or X.com'}
             </p>
           </div>
@@ -466,7 +532,7 @@ export default function MultiActionModal({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -476,10 +542,10 @@ export default function MultiActionModal({
           <div
             className={`mb-3 p-2.5 rounded-lg border text-xs font-semibold ${
               statusMsg.type === 'ok'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
                 : statusMsg.type === 'info'
-                ? 'bg-amber-50 border-amber-200 text-amber-800'
-                : 'bg-red-50 border-red-200 text-red-700'
+                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
             }`}
           >
             {statusMsg.text}
@@ -493,14 +559,14 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={handleOpenEditTab}
-                className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-[#182238] hover:bg-slate-50 transition text-left cursor-pointer"
+                className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
               >
-                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#182238] flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-[#161D2C] text-[#182238] dark:text-zinc-200 flex items-center justify-center shrink-0">
                   <Edit3 className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Edit Video Details</p>
-                  <p className="text-[11px] text-slate-500">Title, URLs, thumbnail & host status</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">Edit Video Details</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">Title, tags, URLs, thumbnail & host status</p>
                 </div>
               </button>
             )}
@@ -508,56 +574,56 @@ export default function MultiActionModal({
             <button
               type="button"
               onClick={() => setTab('model')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-[#182238] hover:bg-slate-50 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
             >
-              <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <UserPlus className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900">Tag to a Model</p>
-                <p className="text-[11px] text-slate-500">Assign or create creator name</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Tag to a Model</p>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Assign or create creator name</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('tags')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-[#182238] hover:bg-slate-50 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
             >
-              <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Tag className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900">Add Tags</p>
-                <p className="text-[11px] text-slate-500">Append comma-separated tags</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Edit / Add Tags</p>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Set gay / straight or edit comma-separated tags</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('bookmark')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-[#EE6C4D] hover:bg-slate-50 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#EE6C4D] hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
             >
-              <div className="w-9 h-9 rounded-lg bg-orange-50 text-[#EE6C4D] flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-orange-50 dark:bg-[#EE6C4D]/15 text-[#EE6C4D] flex items-center justify-center shrink-0">
                 <Bookmark className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900">Bookmark to MyVidster / X.com</p>
-                <p className="text-[11px] text-slate-500">Auto-queue or post link</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Bookmark to MyVidster / X.com</p>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Auto-queue or post link</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('delete')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-red-50/40 hover:bg-red-50 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 hover:bg-red-50 dark:hover:bg-red-950/40 transition text-left cursor-pointer"
             >
-              <div className="w-9 h-9 rounded-lg bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
                 <Trash2 className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-red-700">Delete Selected Videos</p>
-                <p className="text-[11px] text-red-500">Remove from Supabase database</p>
+                <p className="text-xs font-bold text-red-700 dark:text-red-400">Delete Selected Videos</p>
+                <p className="text-[11px] text-red-500 dark:text-red-400/80">Remove from Supabase database</p>
               </div>
             </button>
           </div>
@@ -567,7 +633,7 @@ export default function MultiActionModal({
         {tab === 'edit' && singleVideo && (
           <form onSubmit={handleSaveEditDetails} className="space-y-3">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Video Title
               </label>
               <input
@@ -575,12 +641,70 @@ export default function MultiActionModal({
                 required
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#182238]"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  Model
+                </label>
+                <input
+                  type="text"
+                  value={editModel}
+                  onChange={(e) => setEditModel(e.target.value)}
+                  placeholder="Creator name..."
+                  className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  Quick Collection Tag
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditTags((prev) => toggleCategoryTagInCsv(prev, 'gay'))}
+                    className={`py-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                      parseTagsList(editTags).some((t) => t.toLowerCase() === 'gay')
+                        ? 'bg-[#EE6C4D] text-white border-[#EE6C4D]'
+                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10'
+                    }`}
+                  >
+                    gay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditTags((prev) => toggleCategoryTagInCsv(prev, 'straight'))}
+                    className={`py-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                      parseTagsList(editTags).some((t) => ['straight', 'str8'].includes(t.toLowerCase()))
+                        ? 'bg-sky-500 text-white border-sky-500'
+                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10'
+                    }`}
+                  >
+                    straight
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                Tags <span className="font-normal text-slate-400">(comma-separated)</span>
+              </label>
+              <input
+                type="text"
+                value={editTags}
+                onChange={(e) => setEditTags(e.target.value)}
+                placeholder="gay, asian, bj"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Video Embed URL(s) <span className="font-normal text-slate-400">(comma-separated)</span>
               </label>
               <textarea
@@ -588,12 +712,12 @@ export default function MultiActionModal({
                 value={editVideoUrl}
                 onChange={(e) => setEditVideoUrl(e.target.value)}
                 placeholder="https://vidara.so/e/..., https://bysejikuar.com/e/..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 outline-none focus:border-[#182238]"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Thumbnail Image URL
               </label>
               <input
@@ -601,21 +725,21 @@ export default function MultiActionModal({
                 value={editThumbUrl}
                 onChange={(e) => setEditThumbUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 outline-none focus:border-[#182238]"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
               />
               {editThumbUrl && (
                 <img
                   src={editThumbUrl}
                   alt="Thumbnail preview"
-                  className="mt-2 w-36 aspect-video object-cover rounded-lg border border-slate-200"
+                  className="mt-2 w-36 aspect-video object-cover rounded-md border border-slate-200 dark:border-white/10"
                 />
               )}
             </div>
 
             {/* Host Status Section */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
                   Server Host Status
                 </span>
                 <button
@@ -630,24 +754,24 @@ export default function MultiActionModal({
               </div>
 
               {checkingStatus && serverStatuses.length === 0 ? (
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 py-1">
+                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400 py-1">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   Checking Vidara / Byse status...
                 </div>
               ) : serverStatuses.length === 0 ? (
-                <p className="text-[11px] text-slate-400">No valid server URLs found.</p>
+                <p className="text-[11px] text-slate-400 dark:text-zinc-500">No valid server URLs found.</p>
               ) : (
                 <div className="space-y-1.5">
                   {serverStatuses.map((srv, idx) => (
                     <div
                       key={`${srv.url}-${idx}`}
-                      className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                      className="flex items-center justify-between gap-2 bg-white dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5"
                     >
                       <div className="min-w-0 flex items-center gap-1.5">
-                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 shrink-0">
                           {srv.hostType}
                         </span>
-                        <span className="text-[10px] font-mono text-slate-500 truncate">
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 truncate">
                           {srv.filecode || srv.url}
                         </span>
                       </div>
@@ -655,10 +779,10 @@ export default function MultiActionModal({
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
                           srv.active === true
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                             : srv.active === false
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            ? 'bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/30'
+                            : 'bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-white/10'
                         }`}
                       >
                         {srv.active === true ? (
@@ -673,20 +797,19 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* If Vidara is Inactive & Byse is Active -> Re-upload to Vidara button */}
               {isVidaraInactiveAndByseActive && (
                 <div className="pt-1 space-y-2">
                   <button
                     type="button"
                     onClick={handleReuploadToVidara}
-                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
                     Re-upload from Byse to Vidara
                   </button>
 
                   {workingOnNotice && (
-                    <div className="p-2 rounded-lg bg-white border border-amber-200 text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+                    <div className="p-2 rounded-lg bg-white dark:bg-[#161D2C] border border-amber-200 dark:border-amber-500/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                       <Wrench className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
                       <span>Working on it... (TODO: Auto-extract Byse &amp; remote upload to Vidara)</span>
                     </div>
@@ -694,13 +817,12 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* If BOTH servers are Inactive -> Option to delete */}
               {areAllServersInactive && (
                 <div className="pt-1">
                   <button
                     type="button"
                     onClick={() => setTab('delete')}
-                    className="w-full py-2 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="w-full py-2 px-3 rounded-xl bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Both Servers Inactive — Delete Video
@@ -714,14 +836,14 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setTab('menu')}
                 disabled={busy}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
               >
                 Back
               </button>
               <button
                 type="submit"
                 disabled={busy || !editTitle.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#182238] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Save Changes
@@ -733,9 +855,9 @@ export default function MultiActionModal({
         {/* TAB 1: DELETE */}
         {tab === 'delete' && (
           <div className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-              <p className="text-xs text-red-700 leading-relaxed">
+            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
                 Are you sure you want to delete <strong>{selectedVideos.length}</strong> video(s)? This cannot be undone.
               </p>
             </div>
@@ -744,7 +866,7 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setTab('menu')}
                 disabled={busy}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold hover:bg-slate-200 dark:hover:bg-white/10 cursor-pointer"
               >
                 Back
               </button>
@@ -765,7 +887,7 @@ export default function MultiActionModal({
         {tab === 'model' && (
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Model / Creator Name
               </label>
               <input
@@ -773,18 +895,22 @@ export default function MultiActionModal({
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
                 placeholder="Type model name..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none"
               />
             </div>
 
             {models.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto modern-scroll">
                 {models.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setModelInput(m.name)}
-                    className="px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-50 text-slate-700 border-slate-200 hover:border-[#EE6C4D] cursor-pointer"
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                      modelInput.trim().toLowerCase() === m.name.trim().toLowerCase()
+                        ? 'bg-[#800020] text-white border-[#800020]'
+                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-[#EE6C4D]'
+                    }`}
                   >
                     {m.name}
                   </button>
@@ -796,7 +922,7 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
               >
                 Back
               </button>
@@ -804,45 +930,126 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleAssignModel}
                 disabled={busy || !modelInput.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#182238] text-white text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Save Model
+                {busy ? 'Saving...' : 'Save Model'}
               </button>
             </div>
           </div>
         )}
 
-        {/* TAB 3: TAGS */}
+        {/* TAB 3: TAGS (PRE-POPULATED + EDITABLE) */}
         {tab === 'tags' && (
           <div className="space-y-3">
+            {/* Existing tags preview across selected items */}
+            {existingTagsAcrossSelected.length > 0 && (
+              <div>
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
+                  Existing Tags on Selected (tap to add)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {existingTagsAcrossSelected.map((existingTag) => (
+                    <button
+                      key={existingTag}
+                      type="button"
+                      onClick={() => setTagsInput((prev) => appendTagToCsv(prev, existingTag))}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-300 hover:border-[#EE6C4D] cursor-pointer"
+                    >
+                      {existingTag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Collection Buttons */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Tags to Append (comma-separated, without #)
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
+                Quick Collection Tag
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTagsInput((prev) => toggleCategoryTagInCsv(prev, 'gay'))}
+                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    parseTagsList(tagsInput).some((t) => t.toLowerCase() === 'gay')
+                      ? 'bg-[#EE6C4D] text-white border-[#EE6C4D]'
+                      : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  gay (GAYNly)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTagsInput((prev) => toggleCategoryTagInCsv(prev, 'straight'))}
+                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    parseTagsList(tagsInput).some((t) => ['straight', 'str8'].includes(t.toLowerCase()))
+                      ? 'bg-sky-500 text-white border-sky-500'
+                      : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  straight (STR8ers)
+                </button>
+              </div>
+            </div>
+
+            {selectedVideos.length > 1 && (
+              <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTagSaveMode('append')}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    tagSaveMode === 'append'
+                      ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-zinc-400'
+                  }`}
+                >
+                  Append Tags
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTagSaveMode('replace')}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    tagSaveMode === 'replace'
+                      ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-zinc-400'
+                  }`}
+                >
+                  Replace All Tags
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                {tagSaveMode === 'replace'
+                  ? 'Tags (comma-separated, without #)'
+                  : 'Tags to Append (comma-separated, without #)'}
               </label>
               <input
                 type="text"
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="asian, twink, hd"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
+                placeholder="gay, asian, twink, hd"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#EE6C4D]"
               />
             </div>
 
-            <div className="flex gap-2 pt-2">
+            <div className="flex gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
               >
                 Back
               </button>
               <button
                 type="button"
-                onClick={handleAddTags}
-                disabled={busy || !tagsInput.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer"
+                onClick={handleSaveTags}
+                disabled={busy || (tagSaveMode === 'append' && !tagsInput.trim())}
+                className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Add Tags
+                {busy ? 'Saving...' : tagSaveMode === 'replace' ? 'Save Tags' : 'Add Tags'}
               </button>
             </div>
           </div>
@@ -851,12 +1058,14 @@ export default function MultiActionModal({
         {/* TAB 4: BOOKMARK */}
         {tab === 'bookmark' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl gap-1">
+            <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
               <button
                 type="button"
                 onClick={() => setBookmarkPlatform('myvidster')}
                 className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  bookmarkPlatform === 'myvidster' ? 'bg-white text-[#182238] shadow-sm' : 'text-slate-500'
+                  bookmarkPlatform === 'myvidster'
+                    ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-zinc-400'
                 }`}
               >
                 MyVidster
@@ -865,7 +1074,9 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setBookmarkPlatform('x')}
                 className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  bookmarkPlatform === 'x' ? 'bg-white text-[#182238] shadow-sm' : 'text-slate-500'
+                  bookmarkPlatform === 'x'
+                    ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-zinc-400'
                 }`}
               >
                 X.com (Twitter)
@@ -873,31 +1084,31 @@ export default function MultiActionModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
                 Client Site Domain
               </label>
               <input
                 type="text"
                 value={siteUrl}
                 onChange={(e) => setSiteUrl(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 outline-none"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
               />
             </div>
 
             {bookmarkPlatform === 'myvidster' ? (
               <div className="space-y-2.5">
                 {mvAccounts.length === 0 ? (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                  <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
                     No MyVidster API credentials found. Add one in <strong>API Credentials</strong> first!
                   </p>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Account</label>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">Account</label>
                       <select
                         value={selectedAccountId}
                         onChange={(e) => setSelectedAccountId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
                       >
                         {mvAccounts.map((acc) => (
                           <option key={acc.id} value={acc.id}>
@@ -909,7 +1120,7 @@ export default function MultiActionModal({
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-bold text-slate-600">
+                        <label className="text-[11px] font-bold text-slate-600 dark:text-zinc-400">
                           Channel <span className="text-red-500">*</span>
                         </label>
                         <button
@@ -925,7 +1136,7 @@ export default function MultiActionModal({
                         <select
                           value={selectedChannelId}
                           onChange={(e) => setSelectedChannelId(e.target.value)}
-                          className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none"
+                          className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
                         >
                           {mvChannels.length === 0 && (
                             <option value="">No channels yet — click &ldquo;+ Add Channel URL&rdquo;</option>
@@ -941,7 +1152,7 @@ export default function MultiActionModal({
                           <button
                             type="button"
                             onClick={() => handleDeleteChannel(selectedChannelId)}
-                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/30 cursor-pointer"
                             title="Delete Selected Channel"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -951,13 +1162,13 @@ export default function MultiActionModal({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
                         Visibility (MyVidster)
                       </label>
                       <select
                         value={privacy}
                         onChange={(e) => setPrivacy(e.target.value as '2' | '0' | '1')}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
                       >
                         <option value="2">Adult Public (Recommended)</option>
                         <option value="0">Family-Friendly Public</option>
@@ -966,7 +1177,7 @@ export default function MultiActionModal({
                     </div>
 
                     {mvProgress && (
-                      <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-semibold text-blue-700">
+                      <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
                         {mvProgress}
                       </div>
                     )}
@@ -978,7 +1189,7 @@ export default function MultiActionModal({
                     type="button"
                     onClick={() => setTab('menu')}
                     disabled={busy}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
                   >
                     Back
                   </button>
@@ -999,20 +1210,20 @@ export default function MultiActionModal({
                   rows={5}
                   value={xTweetText}
                   onChange={(e) => setXTweetText(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
+                  className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl p-2.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
                 />
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setTab('menu')}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
                   >
                     Back
                   </button>
                   <button
                     type="button"
                     onClick={handlePostToX}
-                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-white/10"
                   >
                     <ExternalLink className="w-4 h-4" />
                     Post to X.com
@@ -1029,24 +1240,24 @@ export default function MultiActionModal({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
             onSubmit={handleAddChannelByUrl}
-            className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-4 space-y-3"
+            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-4 space-y-3"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-white/10">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Link2 className="w-4 h-4 text-[#EE6C4D]" />
                 Paste Channel Link
               </h4>
               <button
                 type="button"
                 onClick={() => setChannelModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
                 MyVidster Channel URL
               </label>
               <input
@@ -1056,9 +1267,9 @@ export default function MultiActionModal({
                 placeholder="https://www.myvidster.com/channel/4933155/Str8"
                 value={channelUrlInput}
                 onChange={(e) => setChannelUrlInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono outline-none focus:border-[#182238]"
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238]"
               />
-              <p className="text-[10px] text-slate-400 mt-1">
+              <p className="text-[10px] text-slate-400 dark:text-zinc-500 mt-1">
                 Auto-extracts the ID and Channel Name (e.g. &ldquo;Str8&rdquo;) and saves to Supabase.
               </p>
             </div>
@@ -1067,7 +1278,7 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setChannelModalOpen(false)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-xs font-bold text-slate-700 dark:text-zinc-300 cursor-pointer"
               >
                 Cancel
               </button>

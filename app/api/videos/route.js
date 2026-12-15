@@ -50,6 +50,24 @@ function detectHostType(url, knownHostnames) {
   return ''
 }
 
+function normalizeTagsString(raw) {
+  const list = String(raw || '')
+    .split(',')
+    .map((t) => t.trim().replace(/^#/, ''))
+    .filter(Boolean)
+
+  const seen = new Set()
+  const unique = []
+  for (const t of list) {
+    const lower = t.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      unique.push(t)
+    }
+  }
+  return unique.join(', ')
+}
+
 async function fetchLiveHostMeta(url, hostType, apiRow) {
   const filecode = extractFileCode(url)
   if (!filecode) return null
@@ -222,7 +240,7 @@ export async function POST(request) {
       thumbnail_url: (v.thumbnail_url || '').trim(),
       duration: v.duration || 'HD',
       model: (v.model || '').trim(),
-      tags: (v.tags || '').trim(),
+      tags: normalizeTagsString(v.tags || ''),
       section: v.section || 'gay',
       views: Number(v.views) || 0,
     }))
@@ -265,10 +283,21 @@ export async function PATCH(request) {
         return NextResponse.json({ success: true, updated: ids.length })
       }
 
+      if (action === 'set_tags') {
+        const cleanTags = normalizeTagsString(tags || '')
+        const { error } = await supabase
+          .from('videos')
+          .update({ tags: cleanTags })
+          .in('id', ids)
+
+        if (error) throw error
+        return NextResponse.json({ success: true, updated: ids.length })
+      }
+
       if (action === 'add_tags') {
         const incomingTags = (tags || '')
           .split(',')
-          .map((t) => t.trim())
+          .map((t) => t.trim().replace(/^#/, ''))
           .filter(Boolean)
 
         if (incomingTags.length === 0) {
@@ -284,7 +313,7 @@ export async function PATCH(request) {
 
         for (const row of currentRows || []) {
           const existingList = row.tags
-            ? row.tags.split(',').map((t) => t.trim()).filter(Boolean)
+            ? row.tags.split(',').map((t) => t.trim().replace(/^#/, '')).filter(Boolean)
             : []
 
           const lowerSet = new Set(existingList.map((t) => t.toLowerCase()))
@@ -323,7 +352,7 @@ export async function PATCH(request) {
       if (body.thumbnail_url !== undefined) updates.thumbnail_url = body.thumbnail_url
       if (body.duration !== undefined) updates.duration = body.duration
       if (body.model !== undefined) updates.model = body.model
-      if (body.tags !== undefined) updates.tags = body.tags
+      if (body.tags !== undefined) updates.tags = normalizeTagsString(body.tags)
       if (body.section !== undefined) updates.section = body.section
       if (body.is_bookmarked !== undefined) updates.is_bookmarked = body.is_bookmarked
 
