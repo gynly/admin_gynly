@@ -161,7 +161,10 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
   // 2. Try Byse / Lulu info & direct endpoints
   if ((sourceHostType === 'byse' || sourceHostType === 'lulu') && sourceApi?.api_key) {
     const base = (sourceApi.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
-    for (const path of [`/file/direct?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`, `/file/info?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`]) {
+    for (const path of [
+      `/file/direct?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+      `/file/info?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+    ]) {
       try {
         const res = await fetch(`${base}${path}`, {
           signal: AbortSignal.timeout(4000),
@@ -208,9 +211,169 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
   return ''
 }
 
+async function pollUploadStatus(hostType, filecode, title, apiRow) {
+  if (!apiRow?.api_key || !filecode) {
+    return { success: false, ready: false, progress: 0, status: 'unknown', error: 'No active API' }
+  }
+
+  const base = apiRow.base_url.replace(/\/+$/, '')
+  const key = apiRow.api_key.trim()
+
+  if (hostType === 'vidara') {
+    const [statusRes, infoRes] = await Promise.all([
+      fetch(`${base}/video/status?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, {
+        signal: AbortSignal.timeout(4000),
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch(`${base}/video/info?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, {
+        signal: AbortSignal.timeout(4000),
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .catch(() => null),
+    ])
+
+    const enc = statusRes?.result?.encodings?.[0] || statusRes?.data?.encodings?.[0]
+    const infoObj = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
+    const hasSize = Number(infoObj?.size || infoObj?.length || 0) > 0
+
+    const progress = Number(enc?.progress_percentage ?? statusRes?.result?.progress ?? (hasSize ? 100 : 0))
+    const statusText = enc?.status || statusRes?.result?.status || (hasSize ? 'ready' : 'processing')
+    const ready =
+      progress >= 100 ||
+      ['completed', 'ready'].includes(String(statusText).toLowerCase()) ||
+      (hasSize && (statusRes?.result?.encodings === null || statusRes?.data?.encodings === null))
+
+    if (title && (hasSize || ready)) {
+      await fetch(
+        `${base}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+        { cache: 'no-store' }
+      ).catch(() => {})
+    }
+
+    return {
+      success: true,
+      progress: ready ? 100 : progress,
+      status: statusText,
+      ready,
+    }
+  }
+
+  if (hostType === 'byse') {
+    const [remRes, encRes, infoRes] = await Promise.all([
+      fetch(`${base}/remote/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
+        signal: AbortSignal.timeout(4000),
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch(`${base}/encoding/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
+        signal: AbortSignal.timeout(4000),
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch(`${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
+        signal: AbortSignal.timeout(4000),
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .catch(() => null),
+    ])
+
+    const remOk = remRes?.status === 200
+    const encOk = encRes?.status === 200
+    const infoOk = infoRes?.status === 200
+
+    const remItem = remOk ? (Array.isArray(remRes?.result) ? remRes.result[0] : remRes?.result) : null
+    const encItem = encOk ? (Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result) : null
+    const infoItem = infoOk ? (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result) : null
+
+    const fileLength = Number(infoItem?.file_length || infoItem?.length || infoItem?.file_size || 0)
+    const fileExists = Boolean(infoItem && fileLength > 0)
+
+    const remStatus = String(remItem?.status || '').toLowerCase()
+    const encStatus = String(encItem?.status || '').toLowerCase()
+    const failed = remStatus === 'error' || remStatus === 'failed'
+
+    const progress = Number(
+      (encOk && encItem?.progress) ||
+      (remOk && remItem?.progress) ||
+      (fileExists ? 100 : 0)
+    )
+
+    const statusText =
+      (encOk && encItem?.status && encStatus !== 'error' ? encItem.status : '') ||
+      (remOk && remItem?.status ? remItem.status : '') ||
+      (fileExists ? 'ready' : 'downloading')
+
+    const ready =
+      fileExists ||
+      ['finished', 'completed', 'ready'].includes(encStatus) ||
+      ['finished', 'completed'].includes(remStatus)
+
+    if (title && (fileExists || ready)) {
+      await fetch(
+        `${base}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
+        { cache: 'no-store' }
+      ).catch(() => {})
+    }
+
+    return {
+      success: true,
+      progress: ready ? 100 : progress,
+      status: statusText,
+      ready,
+      failed,
+      error: failed ? (remItem?.error || remItem?.msg || 'Remote upload failed on BYSE') : undefined,
+    }
+  }
+
+  // LuluStream
+  const encRes = await fetch(
+    `${base}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+    { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+  )
+    .then((r) => r.json())
+    .catch(() => null)
+
+  const encItem = Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result
+  const progress = Number(encItem?.progress || 0)
+  const statusText = encItem?.status || 'processing'
+  const ready = progress >= 100 || String(statusText).toLowerCase() === 'completed'
+
+  return {
+    success: true,
+    progress: ready ? 100 : progress,
+    status: statusText,
+    ready,
+  }
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
+
+    // Upload progress polling mode
+    if (searchParams.get('checkUpload') === '1') {
+      const hostType = (searchParams.get('hostType') || '').toLowerCase().trim()
+      const filecode = (searchParams.get('filecode') || '').trim()
+      const title = (searchParams.get('title') || '').trim()
+
+      const { data: apiRow } = await supabase
+        .from('host_apis')
+        .select('host_type, api_key, base_url, is_active')
+        .eq('host_type', hostType)
+        .eq('is_active', true)
+        .limit(1)
+        .maybeSingle()
+
+      const statusData = await pollUploadStatus(hostType, filecode, title, apiRow)
+      return NextResponse.json(statusData)
+    }
+
     const rawUrls = searchParams.get('urls') || ''
     const urlList = rawUrls
       .split(',')
@@ -459,7 +622,7 @@ export async function POST(request) {
     const embedDomain = (activeDomainsByType[cleanTarget] || DEFAULT_DOMAINS[cleanTarget]).replace(/\/+$/, '')
     const newEmbedUrl = `${embedDomain}/e/${newFilecode}`
 
-    // Replace dead URL for cleanTarget in currentVideoUrl, preserving Server 1 = Vidara, Server 2 = Byse
+    // Replace dead URL or append missing mirror (keeping Server 1 = Vidara, Server 2 = Byse)
     const existingUrls = String(currentVideoUrl || '')
       .split(',')
       .map((u) => u.trim())

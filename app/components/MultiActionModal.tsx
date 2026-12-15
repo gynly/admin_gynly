@@ -61,6 +61,17 @@ interface ServerStatus {
   statusText: string
 }
 
+interface RecoveryUploadJob {
+  hostType: string
+  filecode: string
+  embedUrl: string
+  progress: number
+  status: string
+  ready: boolean
+  failed?: boolean
+  error?: string
+}
+
 type ActionTab = 'menu' | 'edit' | 'delete' | 'model' | 'tags' | 'bookmark'
 
 interface MultiActionModalProps {
@@ -119,10 +130,11 @@ export default function MultiActionModal({
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
 
-  // Dead Host Recovery State (Auto Re-upload + Manual 1DM Raw Link)
+  // Dead/Missing Host Recovery + Live Upload Polling State
   const [recoveringHost, setRecoveringHost] = useState(false)
   const [manualRawUrl, setManualRawUrl] = useState('')
   const [needsManualPrompt, setNeedsManualPrompt] = useState(false)
+  const [uploadJob, setUploadJob] = useState<RecoveryUploadJob | null>(null)
 
   // Bookmark State
   const [bookmarkPlatform, setBookmarkPlatform] = useState<'myvidster' | 'x'>('myvidster')
@@ -175,6 +187,7 @@ export default function MultiActionModal({
     setMvProgress('')
     setManualRawUrl('')
     setNeedsManualPrompt(false)
+    setUploadJob(null)
 
     if (selectedVideos.length === 1) {
       const v = selectedVideos[0]
@@ -245,6 +258,56 @@ export default function MultiActionModal({
       .catch(() => {})
   }, [isOpen, initialTab, selectedVideos])
 
+  // Live poll upload/encoding progress after a re-upload or backup upload is queued
+  useEffect(() => {
+    if (!isOpen || !uploadJob || uploadJob.ready || uploadJob.failed) return
+
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          checkUpload: '1',
+          hostType: uploadJob.hostType,
+          filecode: uploadJob.filecode,
+          title: editTitle.trim() || singleVideo?.title || '',
+        })
+        const res = await fetch(`/api/video-status?${params.toString()}`)
+        if (res.ok) {
+          const data = await res.json()
+          setUploadJob((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  progress: data.progress ?? prev.progress,
+                  status: data.status || prev.status,
+                  ready: Boolean(data.ready),
+                  failed: Boolean(data.failed),
+                  error: data.error,
+                }
+              : null
+          )
+
+          if (data.ready) {
+            setStatusMsg({
+              type: 'ok',
+              text: `${uploadJob.hostType.toUpperCase()} upload is live and ready!`,
+            })
+            checkVideoServerStatuses(editVideoUrl)
+            onSuccess()
+          } else if (data.failed) {
+            setStatusMsg({
+              type: 'err',
+              text: data.error || `${uploadJob.hostType.toUpperCase()} upload failed.`,
+            })
+          }
+        }
+      } catch {
+        // keep polling cleanly
+      }
+    }, 3500)
+
+    return () => clearTimeout(timer)
+  }, [isOpen, uploadJob, editVideoUrl, editTitle, singleVideo, onSuccess])
+
   if (!isOpen) return null
 
   const selectedIds = selectedVideos.map((v) => v.id)
@@ -254,6 +317,7 @@ export default function MultiActionModal({
     setStatusMsg(null)
     setManualRawUrl('')
     setNeedsManualPrompt(false)
+    setUploadJob(null)
     if (singleVideo) {
       checkVideoServerStatuses(editVideoUrl || singleVideo.video_url || '')
     }
@@ -297,9 +361,9 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  const handleRecoverHost = async (
+  const handleRecoverOrBackupHost = async (
     sourceSrv: ServerStatus,
-    deadSrv: ServerStatus,
+    targetHostType: string,
     useManualUrl: boolean
   ) => {
     if (!singleVideo) return
@@ -307,6 +371,7 @@ export default function MultiActionModal({
 
     setRecoveringHost(true)
     setStatusMsg(null)
+    setUploadJob(null)
 
     try {
       const res = await fetch('/api/video-status', {
@@ -317,7 +382,7 @@ export default function MultiActionModal({
           currentVideoUrl: editVideoUrl,
           activeUrl: sourceSrv.url,
           sourceHostType: sourceSrv.hostType,
-          targetHostType: deadSrv.hostType,
+          targetHostType,
           manualRawUrl: useManualUrl ? manualRawUrl.trim() : '',
           title: editTitle.trim() || singleVideo.title,
         }),
@@ -335,7 +400,7 @@ export default function MultiActionModal({
         } else {
           setStatusMsg({
             type: 'err',
-            text: data.error || 'Re-upload failed.',
+            text: data.error || 'Upload failed.',
           })
         }
         setRecoveringHost(false)
@@ -344,19 +409,29 @@ export default function MultiActionModal({
 
       if (data.updatedVideoUrl) {
         setEditVideoUrl(data.updatedVideoUrl)
-        checkVideoServerStatuses(data.updatedVideoUrl)
       }
       setManualRawUrl('')
       setNeedsManualPrompt(false)
+
+      // Start live upload progress polling!
+      setUploadJob({
+        hostType: targetHostType,
+        filecode: data.filecode,
+        embedUrl: data.newEmbedUrl,
+        progress: 5,
+        status: 'queued',
+        ready: false,
+      })
+
       setStatusMsg({
-        type: 'ok',
-        text: `Re-uploaded to ${deadSrv.hostType.toUpperCase()} (${data.filecode}) and saved!`,
+        type: 'info',
+        text: `Upload queued on ${targetHostType.toUpperCase()} (${data.filecode}). Tracking live status below...`,
       })
       onSuccess()
     } catch (err) {
       setStatusMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Re-upload request failed',
+        text: err instanceof Error ? err.message : 'Upload request failed',
       })
     }
     setRecoveringHost(false)
@@ -561,17 +636,33 @@ export default function MultiActionModal({
     onClose()
   }
 
-  // Bidirectional server recovery evaluation
+  // Evaluate recovery (dead server) OR missing backup mirror (single server like Vidara-only)
   const activeServers = serverStatuses.filter((s) => s.active === true)
   const deadServers = serverStatuses.filter((s) => s.active === false)
-  const canRecoverDeadHost = activeServers.length > 0 && deadServers.length > 0
+  const hasVidara = serverStatuses.some((s) => s.hostType === 'vidara')
+  const hasByse = serverStatuses.some((s) => s.hostType === 'byse')
+
+  const recoverySource = activeServers[0] || null
+  let recoveryTargetHost = ''
+  let isMissingBackup = false
+
+  if (recoverySource && deadServers.length > 0) {
+    recoveryTargetHost = deadServers[0].hostType
+  } else if (recoverySource && deadServers.length === 0) {
+    if (recoverySource.hostType === 'vidara' && !hasByse) {
+      recoveryTargetHost = 'byse'
+      isMissingBackup = true
+    } else if (recoverySource.hostType === 'byse' && !hasVidara) {
+      recoveryTargetHost = 'vidara'
+      isMissingBackup = true
+    }
+  }
+
+  const canRecoverOrBackup = Boolean(recoverySource && recoveryTargetHost)
   const areAllServersDead =
     serverStatuses.length > 0 &&
     activeServers.length === 0 &&
     deadServers.length === serverStatuses.length
-
-  const recoverySource = activeServers[0] || null
-  const recoveryTarget = deadServers[0] || null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
@@ -798,7 +889,7 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Host Status + Recovery Section */}
+            {/* Host Status + Recovery / Backup Section */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
@@ -859,13 +950,65 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* One Host Active + One Host Dead -> Bidirectional Auto Re-upload + Manual Raw Link (1DM) */}
-              {canRecoverDeadHost && recoverySource && recoveryTarget && (
+              {/* Live Upload / Encoding Status Bar */}
+              {uploadJob && (
+                <div className="p-2.5 rounded-xl bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10">
+                        {uploadJob.hostType}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 truncate">
+                        {uploadJob.filecode}
+                      </span>
+                    </div>
+
+                    {uploadJob.ready ? (
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Ready!
+                      </span>
+                    ) : uploadJob.failed ? (
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-red-600 dark:text-red-400">
+                        <XCircle className="w-3.5 h-3.5" /> Failed
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-amber-600 dark:text-amber-400">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        {uploadJob.status} ({uploadJob.progress}%)
+                      </span>
+                    )}
+                  </div>
+
+                  {!uploadJob.ready && !uploadJob.failed && (
+                    <div className="w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#EE6C4D] transition-all duration-500"
+                        style={{ width: `${Math.min(100, Math.max(8, uploadJob.progress || 8))}%` }}
+                      />
+                    </div>
+                  )}
+
+                  {uploadJob.embedUrl && (
+                    <p className="text-[10px] font-mono text-slate-400 dark:text-zinc-500 truncate">
+                      {uploadJob.embedUrl}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Recover Dead Host OR Create Backup Mirror (when only 1 host exists, e.g. Vidara-only) */}
+              {canRecoverOrBackup && recoverySource && recoveryTargetHost && (
                 <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
+                  {isMissingBackup && (
+                    <p className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+                      Only {recoverySource.hostType.toUpperCase()} found — create a {recoveryTargetHost.toUpperCase()} backup in case it gets deleted:
+                    </p>
+                  )}
+
                   <button
                     type="button"
                     disabled={recoveringHost}
-                    onClick={() => handleRecoverHost(recoverySource, recoveryTarget, false)}
+                    onClick={() => handleRecoverOrBackupHost(recoverySource, recoveryTargetHost, false)}
                     className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                   >
                     {recoveringHost ? (
@@ -873,7 +1016,9 @@ export default function MultiActionModal({
                     ) : (
                       <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
                     )}
-                    Auto Re-upload ({recoverySource.hostType.toUpperCase()} → {recoveryTarget.hostType.toUpperCase()})
+                    {isMissingBackup
+                      ? `Backup to ${recoveryTargetHost.toUpperCase()} (${recoverySource.hostType.toUpperCase()} → ${recoveryTargetHost.toUpperCase()})`
+                      : `Auto Re-upload (${recoverySource.hostType.toUpperCase()} → ${recoveryTargetHost.toUpperCase()})`}
                   </button>
 
                   {/* Manual Direct Raw Link Fallback (e.g. from 1DM) */}
@@ -885,7 +1030,7 @@ export default function MultiActionModal({
                     }`}
                   >
                     <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
-                      Manual Direct Raw Link (e.g. from 1DM) → {recoveryTarget.hostType.toUpperCase()}
+                      Manual Direct Raw Link (e.g. from 1DM) → {recoveryTargetHost.toUpperCase()}
                     </label>
                     <div className="flex gap-1.5">
                       <input
@@ -898,7 +1043,7 @@ export default function MultiActionModal({
                       <button
                         type="button"
                         disabled={recoveringHost || !manualRawUrl.trim()}
-                        onClick={() => handleRecoverHost(recoverySource, recoveryTarget, true)}
+                        onClick={() => handleRecoverOrBackupHost(recoverySource, recoveryTargetHost, true)}
                         className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
                       >
                         Upload
