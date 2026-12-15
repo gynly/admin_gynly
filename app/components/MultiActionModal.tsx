@@ -9,10 +9,16 @@ import {
   Bookmark,
   ExternalLink,
   Loader2,
-  Check,
   AlertTriangle,
   Plus,
   Link2,
+  Edit3,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  UploadCloud,
+  Save,
+  Wrench,
 } from 'lucide-react'
 
 export interface VideoItem {
@@ -48,7 +54,15 @@ interface MyVidsterChannel {
   account_id?: string
 }
 
-type ActionTab = 'menu' | 'delete' | 'model' | 'tags' | 'bookmark'
+interface ServerStatus {
+  url: string
+  hostType: string
+  filecode: string
+  active: boolean | null
+  statusText: string
+}
+
+type ActionTab = 'menu' | 'edit' | 'delete' | 'model' | 'tags' | 'bookmark'
 
 interface MultiActionModalProps {
   isOpen: boolean
@@ -67,11 +81,19 @@ export default function MultiActionModal({
 }: MultiActionModalProps) {
   const [tab, setTab] = useState<ActionTab>(initialTab)
   const [busy, setBusy] = useState(false)
-  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null)
 
   const [models, setModels] = useState<ModelItem[]>([])
   const [modelInput, setModelInput] = useState('')
   const [tagsInput, setTagsInput] = useState('')
+
+  // Edit Video Details State
+  const [editTitle, setEditTitle] = useState('')
+  const [editVideoUrl, setEditVideoUrl] = useState('')
+  const [editThumbUrl, setEditThumbUrl] = useState('')
+  const [checkingStatus, setCheckingStatus] = useState(false)
+  const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
+  const [workingOnNotice, setWorkingOnNotice] = useState(false)
 
   // Bookmark State
   const [bookmarkPlatform, setBookmarkPlatform] = useState<'myvidster' | 'x'>('myvidster')
@@ -89,11 +111,43 @@ export default function MultiActionModal({
   const [channelUrlInput, setChannelUrlInput] = useState('')
   const [savingChannel, setSavingChannel] = useState(false)
 
+  const singleVideo = selectedVideos.length === 1 ? selectedVideos[0] : null
+
+  const checkVideoServerStatuses = async (urlsCsv: string) => {
+    if (!urlsCsv.trim()) {
+      setServerStatuses([])
+      return
+    }
+    setCheckingStatus(true)
+    try {
+      const res = await fetch(`/api/video-status?urls=${encodeURIComponent(urlsCsv)}`)
+      const data = await res.json()
+      if (res.ok && Array.isArray(data.servers)) {
+        setServerStatuses(data.servers)
+      }
+    } catch {
+      // silent
+    }
+    setCheckingStatus(false)
+  }
+
   useEffect(() => {
     if (!isOpen) return
     setTab(initialTab)
     setStatusMsg(null)
     setMvProgress('')
+    setWorkingOnNotice(false)
+
+    if (selectedVideos.length === 1) {
+      const v = selectedVideos[0]
+      setEditTitle(v.title || '')
+      setEditVideoUrl(v.video_url || '')
+      setEditThumbUrl(v.thumbnail_url || '')
+      setServerStatuses([])
+      if (initialTab === 'edit') {
+        checkVideoServerStatuses(v.video_url || '')
+      }
+    }
 
     const savedDomain = localStorage.getItem('gaynly_client_domain')
     const baseDomain = savedDomain || 'https://gaynly.site'
@@ -128,6 +182,58 @@ export default function MultiActionModal({
   if (!isOpen) return null
 
   const selectedIds = selectedVideos.map((v) => v.id)
+
+  const handleOpenEditTab = () => {
+    setTab('edit')
+    setStatusMsg(null)
+    setWorkingOnNotice(false)
+    if (singleVideo) {
+      checkVideoServerStatuses(editVideoUrl || singleVideo.video_url || '')
+    }
+  }
+
+  const handleSaveEditDetails = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!singleVideo || !editTitle.trim()) return
+    setBusy(true)
+    setStatusMsg(null)
+
+    try {
+      const res = await fetch('/api/videos', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: singleVideo.id,
+          title: editTitle.trim(),
+          video_url: editVideoUrl.trim(),
+          thumbnail_url: editThumbUrl.trim(),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to update video details')
+
+      setStatusMsg({ type: 'ok', text: 'Video details updated!' })
+      onSuccess()
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Update failed',
+      })
+    }
+    setBusy(false)
+  }
+
+  const handleReuploadToVidara = async () => {
+    // TODO: Connect to GitHub Actions workflow trigger (/api/video-status POST)
+    // 1. Pass videoId and active Byse URL
+    // 2. GitHub runner extracts raw link from Byse -> remote upload to Vidara
+    // 3. Auto-update Supabase video_url with new Vidara embed link
+    setWorkingOnNotice(true)
+    setStatusMsg({
+      type: 'info',
+      text: 'Working on it! Byse → Vidara remote re-upload is currently in development.',
+    })
+  }
 
   const handleBulkDelete = async () => {
     setBusy(true)
@@ -329,9 +435,19 @@ export default function MultiActionModal({
     onClose()
   }
 
+  // Status evaluation for Edit Tab
+  const vidaraServer = serverStatuses.find((s) => s.hostType === 'vidara')
+  const byseServer = serverStatuses.find((s) => s.hostType === 'byse')
+  const isVidaraInactiveAndByseActive =
+    Boolean(byseServer && byseServer.active === true) &&
+    (!vidaraServer || vidaraServer.active === false)
+  const areAllServersInactive =
+    serverStatuses.length > 0 &&
+    serverStatuses.every((s) => s.active === false)
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 select-none">
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto modern-scroll">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
@@ -339,6 +455,7 @@ export default function MultiActionModal({
             </h3>
             <p className="text-[11px] text-slate-400">
               {tab === 'menu' && 'Choose an action to apply'}
+              {tab === 'edit' && 'Edit title, links & check host status'}
               {tab === 'delete' && 'Confirm permanent deletion'}
               {tab === 'model' && 'Assign performer / model'}
               {tab === 'tags' && 'Append tags to selected videos'}
@@ -360,6 +477,8 @@ export default function MultiActionModal({
             className={`mb-3 p-2.5 rounded-lg border text-xs font-semibold ${
               statusMsg.type === 'ok'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : statusMsg.type === 'info'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
                 : 'bg-red-50 border-red-200 text-red-700'
             }`}
           >
@@ -370,6 +489,22 @@ export default function MultiActionModal({
         {/* TAB 0: MENU */}
         {tab === 'menu' && (
           <div className="grid grid-cols-1 gap-2">
+            {selectedVideos.length === 1 && (
+              <button
+                type="button"
+                onClick={handleOpenEditTab}
+                className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-[#182238] hover:bg-slate-50 transition text-left cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#182238] flex items-center justify-center shrink-0">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Edit Video Details</p>
+                  <p className="text-[11px] text-slate-500">Title, URLs, thumbnail & host status</p>
+                </div>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setTab('model')}
@@ -426,6 +561,173 @@ export default function MultiActionModal({
               </div>
             </button>
           </div>
+        )}
+
+        {/* TAB: EDIT VIDEO DETAILS */}
+        {tab === 'edit' && singleVideo && (
+          <form onSubmit={handleSaveEditDetails} className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Video Title
+              </label>
+              <input
+                type="text"
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#182238]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Video Embed URL(s) <span className="font-normal text-slate-400">(comma-separated)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={editVideoUrl}
+                onChange={(e) => setEditVideoUrl(e.target.value)}
+                placeholder="https://vidara.so/e/..., https://bysejikuar.com/e/..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 outline-none focus:border-[#182238]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Thumbnail Image URL
+              </label>
+              <input
+                type="text"
+                value={editThumbUrl}
+                onChange={(e) => setEditThumbUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 outline-none focus:border-[#182238]"
+              />
+              {editThumbUrl && (
+                <img
+                  src={editThumbUrl}
+                  alt="Thumbnail preview"
+                  className="mt-2 w-36 aspect-video object-cover rounded-lg border border-slate-200"
+                />
+              )}
+            </div>
+
+            {/* Host Status Section */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">
+                  Server Host Status
+                </span>
+                <button
+                  type="button"
+                  onClick={() => checkVideoServerStatuses(editVideoUrl)}
+                  disabled={checkingStatus}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EE6C4D] hover:underline cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${checkingStatus ? 'animate-spin' : ''}`} />
+                  {checkingStatus ? 'Checking...' : 'Check Status'}
+                </button>
+              </div>
+
+              {checkingStatus && serverStatuses.length === 0 ? (
+                <div className="flex items-center gap-2 text-[11px] text-slate-500 py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Checking Vidara / Byse status...
+                </div>
+              ) : serverStatuses.length === 0 ? (
+                <p className="text-[11px] text-slate-400">No valid server URLs found.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {serverStatuses.map((srv, idx) => (
+                    <div
+                      key={`${srv.url}-${idx}`}
+                      className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                          {srv.hostType}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500 truncate">
+                          {srv.filecode || srv.url}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                          srv.active === true
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : srv.active === false
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {srv.active === true ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : srv.active === false ? (
+                          <XCircle className="w-3 h-3" />
+                        ) : null}
+                        {srv.statusText}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* If Vidara is Inactive & Byse is Active -> Re-upload to Vidara button */}
+              {isVidaraInactiveAndByseActive && (
+                <div className="pt-1 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleReuploadToVidara}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
+                    Re-upload from Byse to Vidara
+                  </button>
+
+                  {workingOnNotice && (
+                    <div className="p-2 rounded-lg bg-white border border-amber-200 text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                      <span>Working on it... (TODO: Auto-extract Byse &amp; remote upload to Vidara)</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* If BOTH servers are Inactive -> Option to delete */}
+              {areAllServersInactive && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('delete')}
+                    className="w-full py-2 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Both Servers Inactive — Delete Video
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setTab('menu')}
+                disabled={busy}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={busy || !editTitle.trim()}
+                className="flex-1 py-2.5 rounded-xl bg-[#182238] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Save Changes
+              </button>
+            </div>
+          </form>
         )}
 
         {/* TAB 1: DELETE */}

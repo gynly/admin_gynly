@@ -9,6 +9,60 @@ body {
   margin: 0;
 }
 
+@layer components {
+  .video-grid {
+    @apply grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-4;
+  }
+  
+  .video-grid-4 {
+    @apply grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-4 sm:gap-4;
+  }
+  
+  .video-card {
+    @apply cursor-pointer flex flex-col rounded-lg transition;
+  }
+  
+  .video-card-selected {
+    @apply ring-2 ring-[#EE6C4D] ring-offset-2;
+  }
+  
+  .video-thumb {
+    @apply relative aspect-video w-full rounded-lg overflow-hidden bg-slate-100;
+  }
+  
+  .video-thumb-img {
+    @apply w-full h-full object-cover;
+  }
+  
+  .video-check {
+    @apply absolute top-1.5 left-1.5 w-5 h-5 rounded flex items-center justify-center border transition shadow-sm;
+  }
+  
+  .video-check-active {
+    @apply bg-[#EE6C4D] border-[#EE6C4D] text-white;
+  }
+  
+  .video-check-idle {
+    @apply bg-black/45 border-white/60 text-transparent group-hover:bg-black/65;
+  }
+  
+  .video-duration {
+    @apply absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[11px] font-medium px-1.5 py-0.5 rounded font-mono leading-none;
+  }
+  
+  .video-meta {
+    @apply pt-1.5 flex flex-col;
+  }
+  
+  .video-title {
+    @apply text-[13px] font-medium text-slate-900 leading-[1.35] line-clamp-2;
+  }
+  
+  .video-subtext {
+    @apply text-[11px] text-slate-500 mt-0.5 leading-tight truncate;
+  }
+}
+
 .modern-scroll::-webkit-scrollbar {
   width: 5px;
   height: 5px;

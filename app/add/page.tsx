@@ -679,11 +679,11 @@ export default function AddImportPage() {
                   </div>
                 )}
 
-                {/* Host Files Grid (2 per row on mobile, 4 on desktop) */}
+                {/* Host Files Grid using Global Video Card classes */}
                 {loadingHost ? (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="video-grid-4">
                     {[...Array(8)].map((_, i) => (
-                      <div key={i} className="aspect-video rounded-xl bg-slate-100 animate-pulse" />
+                      <div key={i} className="aspect-video rounded-lg bg-slate-100 animate-pulse" />
                     ))}
                   </div>
                 ) : filteredHostFiles.length === 0 ? (
@@ -691,7 +691,7 @@ export default function AddImportPage() {
                     No videos in this folder.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="video-grid-4">
                     {filteredHostFiles.map((file) => {
                       const selected = selectedCodes.includes(file.filecode)
                       const imported = isAlreadyImported(file)
@@ -700,49 +700,39 @@ export default function AddImportPage() {
                         <div
                           key={file.filecode}
                           onClick={() => toggleSelectFile(file.filecode)}
-                          className={`group cursor-pointer flex flex-col rounded-xl transition ${
-                            selected ? 'ring-2 ring-[#EE6C4D] ring-offset-2' : ''
-                          }`}
+                          className={`group video-card ${selected ? 'video-card-selected' : ''}`}
                         >
-                          <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-100">
+                          <div className="video-thumb">
                             {file.thumbnail ? (
                               <img
                                 src={file.thumbnail}
                                 alt={file.title}
-                                className="w-full h-full object-cover"
+                                className="video-thumb-img"
                               />
                             ) : (
                               <div className="w-full h-full bg-slate-200" />
                             )}
 
                             <div
-                              className={`absolute top-2 left-2 w-6 h-6 rounded-md flex items-center justify-center border transition ${
-                                selected
-                                  ? 'bg-[#EE6C4D] border-[#EE6C4D] text-white'
-                                  : 'bg-black/50 border-white/60 text-transparent'
+                              className={`video-check ${
+                                selected ? 'video-check-active' : 'video-check-idle'
                               }`}
                             >
-                              <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              <Check className="w-3 h-3 stroke-[3]" />
                             </div>
 
                             {imported && (
-                              <span className="absolute top-2 right-2 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                              <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
                                 Imported
                               </span>
                             )}
 
-                            <span className="absolute bottom-1.5 right-1.5 bg-black/75 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded font-mono">
-                              {file.duration}
-                            </span>
+                            <span className="video-duration">{file.duration}</span>
                           </div>
 
-                          <div className="pt-1.5">
-                            <p className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">
-                              {file.title}
-                            </p>
-                            <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
-                              {file.filecode}
-                            </p>
+                          <div className="video-meta">
+                            <p className="video-title">{file.title}</p>
+                            <p className="video-subtext font-mono">{file.filecode}</p>
                           </div>
                         </div>
                       )

@@ -18,6 +18,7 @@ import {
   SearchX,
   SlidersHorizontal,
   Film,
+  Edit3,
 } from 'lucide-react'
 
 function AdminHomeContent() {
@@ -32,7 +33,7 @@ function AdminHomeContent() {
 
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [modalOpen, setModalOpen] = useState(false)
-  const [modalTab, setModalTab] = useState<'menu' | 'delete' | 'model' | 'tags' | 'bookmark'>('menu')
+  const [modalTab, setModalTab] = useState<'menu' | 'edit' | 'delete' | 'model' | 'tags' | 'bookmark'>('menu')
 
   const ITEMS_PER_PAGE = 100
   const currentPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10))
@@ -91,7 +92,7 @@ function AdminHomeContent() {
 
   const selectedVideos = videos.filter((v) => selectedIds.includes(v.id))
 
-  const openActionModal = (tab: 'menu' | 'delete' | 'model' | 'tags' | 'bookmark') => {
+  const openActionModal = (tab: 'menu' | 'edit' | 'delete' | 'model' | 'tags' | 'bookmark') => {
     setModalTab(tab)
     setModalOpen(true)
   }
@@ -122,7 +123,7 @@ function AdminHomeContent() {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="flex items-center justify-between gap-2 mb-3.5">
           <div>
             <h1 className="text-sm sm:text-base font-bold text-slate-900">
               Uploaded Videos ({filteredVideos.length})
@@ -147,10 +148,10 @@ function AdminHomeContent() {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-5">
+          <div className="video-grid">
             {[...Array(6)].map((_, i) => (
-              <div key={i} className="flex flex-col gap-2">
-                <div className="aspect-video w-full rounded-xl bg-slate-100 animate-pulse" />
+              <div key={i} className="flex flex-col gap-1.5">
+                <div className="aspect-video w-full rounded-lg bg-slate-100 animate-pulse" />
                 <div className="h-3.5 w-3/4 bg-slate-100 rounded animate-pulse" />
                 <div className="h-3 w-1/2 bg-slate-100 rounded animate-pulse" />
               </div>
@@ -162,7 +163,7 @@ function AdminHomeContent() {
             <p className="text-sm font-semibold text-slate-700">No uploaded videos found.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-5">
+          <div className="video-grid">
             {paginatedVideos.map((video) => {
               const isSelected = selectedIds.includes(video.id)
 
@@ -170,16 +171,14 @@ function AdminHomeContent() {
                 <div
                   key={video.id}
                   onClick={() => toggleSelect(video.id)}
-                  className={`group cursor-pointer flex flex-col rounded-xl transition ${
-                    isSelected ? 'ring-2 ring-[#EE6C4D] ring-offset-2' : ''
-                  }`}
+                  className={`group video-card ${isSelected ? 'video-card-selected' : ''}`}
                 >
-                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-100">
+                  <div className="video-thumb">
                     {video.thumbnail_url ? (
                       <img
                         src={video.thumbnail_url}
                         alt={video.title}
-                        className="w-full h-full object-cover"
+                        className="video-thumb-img"
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1">
@@ -189,31 +188,25 @@ function AdminHomeContent() {
                     )}
 
                     <div
-                      className={`absolute top-2 left-2 w-6 h-6 rounded-md flex items-center justify-center border transition shadow-sm ${
-                        isSelected
-                          ? 'bg-[#EE6C4D] border-[#EE6C4D] text-white'
-                          : 'bg-black/50 border-white/60 text-transparent group-hover:bg-black/70'
+                      className={`video-check ${
+                        isSelected ? 'video-check-active' : 'video-check-idle'
                       }`}
                     >
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      <Check className="w-3 h-3 stroke-[3]" />
                     </div>
 
                     {video.is_bookmarked && (
-                      <span className="absolute top-2 right-2 bg-emerald-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                      <span className="absolute top-1.5 right-1.5 bg-emerald-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
                         Bookmarked
                       </span>
                     )}
 
-                    <span className="absolute bottom-1.5 right-1.5 bg-black/75 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded font-mono">
-                      {video.duration || 'HD'}
-                    </span>
+                    <span className="video-duration">{video.duration || 'HD'}</span>
                   </div>
 
-                  <div className="pt-2 flex flex-col gap-0.5">
-                    <h2 className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug line-clamp-2">
-                      {video.title}
-                    </h2>
-                    <p className="text-[11px] text-slate-500 truncate">
+                  <div className="video-meta">
+                    <h2 className="video-title">{video.title}</h2>
+                    <p className="video-subtext">
                       {video.model || 'No Model'} • {(video.views || 0).toLocaleString()} views
                       {video.tags ? ` • ${video.tags}` : ''}
                     </p>
@@ -270,6 +263,16 @@ function AdminHomeContent() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              {selectedIds.length === 1 && (
+                <button
+                  type="button"
+                  onClick={() => openActionModal('edit')}
+                  title="Edit Video Details"
+                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                >
+                  <Edit3 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => openActionModal('model')}
