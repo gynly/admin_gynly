@@ -7,12 +7,12 @@ import {
   UserPlus,
   Tag,
   Bookmark,
-  RefreshCw,
   ExternalLink,
   Loader2,
   Check,
   AlertTriangle,
   Plus,
+  Link2,
 } from 'lucide-react'
 
 export interface VideoItem {
@@ -84,10 +84,10 @@ export default function MultiActionModal({
   const [mvProgress, setMvProgress] = useState<string>('')
   const [xTweetText, setXTweetText] = useState('')
 
-  // Manual Channel Modal
-  const [manualChOpen, setManualChOpen] = useState(false)
-  const [manualChId, setManualChId] = useState('')
-  const [manualChName, setManualChName] = useState('')
+  // Paste Channel URL Modal
+  const [channelModalOpen, setChannelModalOpen] = useState(false)
+  const [channelUrlInput, setChannelUrlInput] = useState('')
+  const [savingChannel, setSavingChannel] = useState(false)
 
   useEffect(() => {
     if (!isOpen) return
@@ -196,30 +196,12 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  const handleSyncChannels = async () => {
-    if (!selectedAccountId) return
-    setBusy(true)
-    setStatusMsg(null)
-    try {
-      const res = await fetch('/api/myvidster', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'sync_channels', accountId: selectedAccountId }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Channel sync failed')
-      setMvChannels(data.channels || [])
-      if (data.channels?.length > 0) setSelectedChannelId(String(data.channels[0].channel_id))
-      setStatusMsg({ type: 'ok', text: `Synced ${data.channels?.length || 0} channel(s)!` })
-    } catch (e) {
-      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Sync failed' })
-    }
-    setBusy(false)
-  }
-
-  const handleAddManualChannel = async (e: React.FormEvent) => {
+  // 1-Click Paste Channel URL
+  const handleAddChannelByUrl = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!manualChId.trim() || !manualChName.trim()) return
+    if (!channelUrlInput.trim()) return
+    setSavingChannel(true)
+
     const selAcc = mvAccounts.find((a) => String(a.id) === selectedAccountId)
 
     try {
@@ -227,26 +209,38 @@ export default function MultiActionModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'add_channel_manual',
-          channelId: manualChId.trim(),
-          channelName: manualChName.trim(),
+          action: 'add_channel_url',
+          channelInput: channelUrlInput.trim(),
           userId: selAcc?.client_id || '',
           accountId: selectedAccountId,
         }),
       })
       const data = await res.json()
-      if (res.ok && data.data) {
+      if (!res.ok) throw new Error(data.error || 'Failed to add channel')
+
+      if (data.data) {
         setMvChannels((prev) => {
-          const exists = prev.some((c) => c.channel_id === data.data.channel_id)
-          return exists
-            ? prev.map((c) => (c.channel_id === data.data.channel_id ? data.data : c))
-            : [...prev, data.data]
+          const filtered = prev.filter((c) => c.channel_id !== data.data.channel_id)
+          return [...filtered, data.data].sort((a, b) => a.name.localeCompare(b.name))
         })
         setSelectedChannelId(data.data.channel_id)
-        setManualChOpen(false)
-        setManualChId('')
-        setManualChName('')
-        setStatusMsg({ type: 'ok', text: `Added channel ${data.data.name}!` })
+        setChannelUrlInput('')
+        setChannelModalOpen(false)
+        setStatusMsg({ type: 'ok', text: `Saved channel "${data.data.name}"!` })
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Error adding channel')
+    }
+    setSavingChannel(false)
+  }
+
+  const handleDeleteChannel = async (chId: string) => {
+    if (!confirm('Remove this channel from the list?')) return
+    try {
+      await fetch(`/api/myvidster?channel_id=${encodeURIComponent(chId)}`, { method: 'DELETE' })
+      setMvChannels((prev) => prev.filter((c) => c.channel_id !== chId))
+      if (selectedChannelId === chId) {
+        setSelectedChannelId(mvChannels[0]?.channel_id || '')
       }
     } catch {
       // silent
@@ -259,7 +253,7 @@ export default function MultiActionModal({
       return
     }
     if (!selectedChannelId) {
-      setStatusMsg({ type: 'err', text: 'Channel ID is required! Click "+ Manual" or "Sync" to pick your channel.' })
+      setStatusMsg({ type: 'err', text: 'Please select or add a Channel first.' })
       return
     }
     localStorage.setItem('gaynly_client_domain', siteUrl)
@@ -616,40 +610,42 @@ export default function MultiActionModal({
                         <label className="text-[11px] font-bold text-slate-600">
                           Channel <span className="text-red-500">*</span>
                         </label>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setManualChOpen(true)}
-                            className="text-[11px] font-bold text-slate-600 hover:text-slate-900 inline-flex items-center gap-0.5 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" /> Manual
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSyncChannels}
-                            disabled={busy}
-                            className="text-[11px] font-bold text-[#EE6C4D] inline-flex items-center gap-1 hover:underline cursor-pointer"
-                          >
-                            <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-                            Sync
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setChannelModalOpen(true)}
+                          className="text-[11px] font-bold text-[#EE6C4D] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" /> Add Channel URL
+                        </button>
                       </div>
 
-                      <select
-                        value={selectedChannelId}
-                        onChange={(e) => setSelectedChannelId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      >
-                        {mvChannels.length === 0 && (
-                          <option value="">No channel yet — click + Manual or Sync</option>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={selectedChannelId}
+                          onChange={(e) => setSelectedChannelId(e.target.value)}
+                          className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none"
+                        >
+                          {mvChannels.length === 0 && (
+                            <option value="">No channels yet — click &ldquo;+ Add Channel URL&rdquo;</option>
+                          )}
+                          {mvChannels.map((ch) => (
+                            <option key={ch.id} value={ch.channel_id}>
+                              {ch.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        {selectedChannelId && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteChannel(selectedChannelId)}
+                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 cursor-pointer"
+                            title="Delete Selected Channel"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
-                        {mvChannels.map((ch) => (
-                          <option key={ch.id} value={ch.channel_id}>
-                            {ch.name} ({ch.channel_id})
-                          </option>
-                        ))}
-                      </select>
+                      </div>
                     </div>
 
                     <div>
@@ -687,7 +683,7 @@ export default function MultiActionModal({
                   <button
                     type="button"
                     onClick={handleMyVidsterQueue}
-                    disabled={busy || mvAccounts.length === 0}
+                    disabled={busy || mvAccounts.length === 0 || !selectedChannelId}
                     className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
@@ -726,58 +722,60 @@ export default function MultiActionModal({
         )}
       </div>
 
-      {/* Manual Channel Modal */}
-      {manualChOpen && (
+      {/* ONE-STEP PASTE MYVIDSTER CHANNEL URL MODAL */}
+      {channelModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
-            onSubmit={handleAddManualChannel}
-            className="bg-white border border-slate-200 rounded-2xl max-w-xs w-full p-4 space-y-3"
+            onSubmit={handleAddChannelByUrl}
+            className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-4 space-y-3"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h4 className="text-xs font-bold text-slate-900">Add Channel ID Manually</h4>
+              <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                <Link2 className="w-4 h-4 text-[#EE6C4D]" />
+                Paste Channel Link
+              </h4>
               <button
                 type="button"
-                onClick={() => setManualChOpen(false)}
+                onClick={() => setChannelModalOpen(false)}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Channel ID Number</label>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                MyVidster Channel URL
+              </label>
               <input
                 type="text"
                 required
-                placeholder="e.g. 4932053"
-                value={manualChId}
-                onChange={(e) => setManualChId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                autoFocus
+                placeholder="https://www.myvidster.com/channel/4933155/Str8"
+                value={channelUrlInput}
+                onChange={(e) => setChannelUrlInput(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono outline-none focus:border-[#182238]"
               />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Auto-extracts the ID and Channel Name (e.g. &ldquo;Str8&rdquo;) and saves to Supabase.
+              </p>
             </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Channel Name</label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Main Channel"
-                value={manualChName}
-                onChange={(e) => setManualChName(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
-              />
-            </div>
-            <div className="flex gap-2">
+
+            <div className="flex gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setManualChOpen(false)}
-                className="flex-1 py-1.5 rounded-lg bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+                onClick={() => setChannelModalOpen(false)}
+                className="flex-1 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 py-1.5 rounded-lg bg-[#EE6C4D] text-xs font-bold text-white cursor-pointer"
+                disabled={savingChannel || !channelUrlInput.trim()}
+                className="flex-1 py-2 rounded-xl bg-[#EE6C4D] text-xs font-bold text-white flex items-center justify-center gap-1 cursor-pointer"
               >
-                Add
+                {savingChannel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                Add Channel
               </button>
             </div>
           </form>
