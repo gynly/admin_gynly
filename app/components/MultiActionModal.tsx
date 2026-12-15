@@ -18,7 +18,6 @@ import {
   XCircle,
   UploadCloud,
   Save,
-  Wrench,
 } from 'lucide-react'
 
 export interface VideoItem {
@@ -119,7 +118,11 @@ export default function MultiActionModal({
   const [editTags, setEditTags] = useState('')
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
-  const [workingOnNotice, setWorkingOnNotice] = useState(false)
+
+  // Dead Host Recovery State (Auto Re-upload + Manual 1DM Raw Link)
+  const [recoveringHost, setRecoveringHost] = useState(false)
+  const [manualRawUrl, setManualRawUrl] = useState('')
+  const [needsManualPrompt, setNeedsManualPrompt] = useState(false)
 
   // Bookmark State
   const [bookmarkPlatform, setBookmarkPlatform] = useState<'myvidster' | 'x'>('myvidster')
@@ -170,9 +173,9 @@ export default function MultiActionModal({
     setTab(initialTab)
     setStatusMsg(null)
     setMvProgress('')
-    setWorkingOnNotice(false)
+    setManualRawUrl('')
+    setNeedsManualPrompt(false)
 
-    // Pre-populate model & tags based on selection
     if (selectedVideos.length === 1) {
       const v = selectedVideos[0]
       setEditTitle(v.title || '')
@@ -193,7 +196,6 @@ export default function MultiActionModal({
       )
       setModelInput(uniqueModels.length === 1 ? uniqueModels[0] : '')
 
-      // Populate tags shared by all selected videos, or all existing tags if none in common
       const perVideoSets = selectedVideos.map(
         (v) => new Set(parseTagsList(v.tags).map((t) => t.toLowerCase()))
       )
@@ -250,7 +252,8 @@ export default function MultiActionModal({
   const handleOpenEditTab = () => {
     setTab('edit')
     setStatusMsg(null)
-    setWorkingOnNotice(false)
+    setManualRawUrl('')
+    setNeedsManualPrompt(false)
     if (singleVideo) {
       checkVideoServerStatuses(editVideoUrl || singleVideo.video_url || '')
     }
@@ -294,12 +297,69 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  const handleReuploadToVidara = async () => {
-    setWorkingOnNotice(true)
-    setStatusMsg({
-      type: 'info',
-      text: 'Working on it! Byse → Vidara remote re-upload is currently in development.',
-    })
+  const handleRecoverHost = async (
+    sourceSrv: ServerStatus,
+    deadSrv: ServerStatus,
+    useManualUrl: boolean
+  ) => {
+    if (!singleVideo) return
+    if (useManualUrl && !manualRawUrl.trim()) return
+
+    setRecoveringHost(true)
+    setStatusMsg(null)
+
+    try {
+      const res = await fetch('/api/video-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoId: singleVideo.id,
+          currentVideoUrl: editVideoUrl,
+          activeUrl: sourceSrv.url,
+          sourceHostType: sourceSrv.hostType,
+          targetHostType: deadSrv.hostType,
+          manualRawUrl: useManualUrl ? manualRawUrl.trim() : '',
+          title: editTitle.trim() || singleVideo.title,
+        }),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        if (data.needsManual) {
+          setNeedsManualPrompt(true)
+          setStatusMsg({
+            type: 'info',
+            text: data.error || 'Auto-extract unavailable. Paste a direct MP4/M3U8 link (e.g. from 1DM) below.',
+          })
+        } else {
+          setStatusMsg({
+            type: 'err',
+            text: data.error || 'Re-upload failed.',
+          })
+        }
+        setRecoveringHost(false)
+        return
+      }
+
+      if (data.updatedVideoUrl) {
+        setEditVideoUrl(data.updatedVideoUrl)
+        checkVideoServerStatuses(data.updatedVideoUrl)
+      }
+      setManualRawUrl('')
+      setNeedsManualPrompt(false)
+      setStatusMsg({
+        type: 'ok',
+        text: `Re-uploaded to ${deadSrv.hostType.toUpperCase()} (${data.filecode}) and saved!`,
+      })
+      onSuccess()
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Re-upload request failed',
+      })
+    }
+    setRecoveringHost(false)
   }
 
   const handleBulkDelete = async () => {
@@ -369,7 +429,6 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  // 1-Click Paste Channel URL
   const handleAddChannelByUrl = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!channelUrlInput.trim()) return
@@ -502,14 +561,17 @@ export default function MultiActionModal({
     onClose()
   }
 
-  const vidaraServer = serverStatuses.find((s) => s.hostType === 'vidara')
-  const byseServer = serverStatuses.find((s) => s.hostType === 'byse')
-  const isVidaraInactiveAndByseActive =
-    Boolean(byseServer && byseServer.active === true) &&
-    (!vidaraServer || vidaraServer.active === false)
-  const areAllServersInactive =
+  // Bidirectional server recovery evaluation
+  const activeServers = serverStatuses.filter((s) => s.active === true)
+  const deadServers = serverStatuses.filter((s) => s.active === false)
+  const canRecoverDeadHost = activeServers.length > 0 && deadServers.length > 0
+  const areAllServersDead =
     serverStatuses.length > 0 &&
-    serverStatuses.every((s) => s.active === false)
+    activeServers.length === 0 &&
+    deadServers.length === serverStatuses.length
+
+  const recoverySource = activeServers[0] || null
+  const recoveryTarget = deadServers[0] || null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
@@ -531,7 +593,7 @@ export default function MultiActionModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={busy}
+            disabled={busy || recoveringHost}
             className="p-1 rounded-lg text-slate-400 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -736,8 +798,8 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Host Status Section */}
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2">
+            {/* Host Status + Recovery Section */}
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
                   Server Host Status
@@ -797,27 +859,57 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {isVidaraInactiveAndByseActive && (
-                <div className="pt-1 space-y-2">
+              {/* One Host Active + One Host Dead -> Bidirectional Auto Re-upload + Manual Raw Link (1DM) */}
+              {canRecoverDeadHost && recoverySource && recoveryTarget && (
+                <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
                   <button
                     type="button"
-                    onClick={handleReuploadToVidara}
-                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    disabled={recoveringHost}
+                    onClick={() => handleRecoverHost(recoverySource, recoveryTarget, false)}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                   >
-                    <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
-                    Re-upload from Byse to Vidara
+                    {recoveringHost ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
+                    ) : (
+                      <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
+                    )}
+                    Auto Re-upload ({recoverySource.hostType.toUpperCase()} → {recoveryTarget.hostType.toUpperCase()})
                   </button>
 
-                  {workingOnNotice && (
-                    <div className="p-2 rounded-lg bg-white dark:bg-[#161D2C] border border-amber-200 dark:border-amber-500/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                      <Wrench className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
-                      <span>Working on it... (TODO: Auto-extract Byse &amp; remote upload to Vidara)</span>
+                  {/* Manual Direct Raw Link Fallback (e.g. from 1DM) */}
+                  <div
+                    className={`p-2.5 rounded-xl border space-y-2 ${
+                      needsManualPrompt
+                        ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-400 dark:border-amber-500/50'
+                        : 'bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10'
+                    }`}
+                  >
+                    <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
+                      Manual Direct Raw Link (e.g. from 1DM) → {recoveryTarget.hostType.toUpperCase()}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={manualRawUrl}
+                        onChange={(e) => setManualRawUrl(e.target.value)}
+                        placeholder="https://.../video.mp4 or .m3u8"
+                        className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                      />
+                      <button
+                        type="button"
+                        disabled={recoveringHost || !manualRawUrl.trim()}
+                        onClick={() => handleRecoverHost(recoverySource, recoveryTarget, true)}
+                        className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Upload
+                      </button>
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
 
-              {areAllServersInactive && (
+              {/* Both / All Servers Dead -> Delete Option */}
+              {areAllServersDead && (
                 <div className="pt-1">
                   <button
                     type="button"
@@ -825,7 +917,7 @@ export default function MultiActionModal({
                     className="w-full py-2 px-3 rounded-xl bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Both Servers Inactive — Delete Video
+                    All Servers Dead — Delete Video
                   </button>
                 </div>
               )}
@@ -835,14 +927,14 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                disabled={busy}
+                disabled={busy || recoveringHost}
                 className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
               >
                 Back
               </button>
               <button
                 type="submit"
-                disabled={busy || !editTitle.trim()}
+                disabled={busy || recoveringHost || !editTitle.trim()}
                 className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -941,7 +1033,6 @@ export default function MultiActionModal({
         {/* TAB 3: TAGS (PRE-POPULATED + EDITABLE) */}
         {tab === 'tags' && (
           <div className="space-y-3">
-            {/* Existing tags preview across selected items */}
             {existingTagsAcrossSelected.length > 0 && (
               <div>
                 <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
@@ -962,7 +1053,6 @@ export default function MultiActionModal({
               </div>
             )}
 
-            {/* Quick Collection Buttons */}
             <div>
               <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
                 Quick Collection Tag
