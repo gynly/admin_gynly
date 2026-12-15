@@ -30,7 +30,6 @@ function isSafePublicUrl(rawUrl) {
 function cleanFilecode(val) {
   if (!val) return ''
   let s = String(val).trim().split('?')[0]
-  // Handle accidentally nested URLs like https://a.com/e/https://b.com/e/CODE
   const lastHttp = s.lastIndexOf('http')
   if (lastHttp > 0) {
     s = s.slice(lastHttp)
@@ -395,7 +394,7 @@ function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
   return `${cleanDomain}/e/${pureCode}`
 }
 
-// STATUS POLLING + POST-UPLOAD RENAME / MOVE / THUMBNAIL SYNC (0 MB Vercel Video Traffic)
+// STATUS POLLING + POST-UPLOAD RENAME / MOVE / THUMBNAIL & DURATION SYNC
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
@@ -437,7 +436,7 @@ export async function GET(request) {
 
       const enc = statusRes?.result?.encodings?.[0] || statusRes?.data?.encodings?.[0]
       const infoObj = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
-      const hasSize = Number(infoObj?.size || infoObj?.length || 0) > 0
+      const hasSize = Number(infoObj?.size || infoObj?.length || infoObj?.video_length || 0) > 0
 
       const progress = Number(enc?.progress_percentage ?? statusRes?.result?.progress ?? (hasSize ? 100 : 0))
       const statusText = enc?.status || statusRes?.result?.status || (hasSize ? 'ready' : 'processing')
@@ -464,8 +463,42 @@ export async function GET(request) {
         }
       }
 
-      const cleanThumb = infoObj?.thumbnail || infoObj?.splash_img || infoObj?.single_img || ''
-      const cleanDur = formatDuration(infoObj?.length || infoObj?.duration, true)
+      let cleanThumb =
+        infoObj?.player_img ||
+        infoObj?.thumbnail ||
+        infoObj?.splash_img ||
+        infoObj?.single_img ||
+        ''
+      let cleanDur = formatDuration(
+        infoObj?.video_length || infoObj?.length || infoObj?.duration || infoObj?.file_length,
+        true
+      )
+
+      if (ready && (!cleanThumb || !cleanDur)) {
+        const streamOrigin = embedDomain || 'https://vidara.so'
+        const streamRes = await fetch(`${streamOrigin}/api/stream`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Mozilla/5.0',
+            Referer: `${streamOrigin}/e/${filecode}`,
+          },
+          body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
+          signal: AbortSignal.timeout(3000),
+          cache: 'no-store',
+        }).then((r) => r.json()).catch(() => null)
+
+        if (streamRes) {
+          if (!cleanThumb && streamRes.thumbnail) cleanThumb = streamRes.thumbnail
+          if (!cleanDur && (streamRes.duration || streamRes.length || streamRes.video_length)) {
+            cleanDur = formatDuration(
+              streamRes.duration || streamRes.length || streamRes.video_length,
+              false
+            )
+          }
+        }
+      }
+
       const embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoObj)
 
       return NextResponse.json({

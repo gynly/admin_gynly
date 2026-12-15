@@ -162,7 +162,10 @@ export default function RemoteInjectPage() {
       const res = await fetch(`/api/host-proxy?apiId=${apiId}&fldId=0`)
       if (res.ok) {
         const data = await res.json()
-        setFoldersByApi((prev) => ({ ...prev, [apiId]: data.folders || [] }))
+        const list: HostFolder[] = (data.allFolders || data.folders || []).sort(
+          (a: HostFolder, b: HostFolder) => a.name.localeCompare(b.name)
+        )
+        setFoldersByApi((prev) => ({ ...prev, [apiId]: list }))
       }
     } catch {
       // silent
@@ -489,26 +492,25 @@ export default function RemoteInjectPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-5 flex-1">
-        <div className="mb-4">
+      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
+        <div className="mb-3">
           <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Zap className="w-5 h-5 text-[#EE6C4D]" />
+            <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-[#EE6C4D]" />
             Remote Inject to Byse & Vidara
           </h1>
-          <p className="text-xs text-slate-500 dark:text-zinc-400">
+          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
             Supports X.com, Reddit, Bluesky, RedGIFs, Streamable, direct MP4/M3U8 & webpages
           </p>
         </div>
 
         {(!hasActiveVidaraDom || !hasActiveByseDom) && (
-          <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+          <div className="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
             <div>
               <strong>Rotated Embed Domain Reminder:</strong> Set your active{' '}
               {!hasActiveVidaraDom && 'Vidara'} {!hasActiveVidaraDom && !hasActiveByseDom && '&'}{' '}
-              {!hasActiveByseDom && 'Byse'} rotated subdomain (e.g.{' '}
-              <code className="bg-amber-100 dark:bg-amber-900/60 px-1 rounded">https://bysejikuar.com</code>) inside{' '}
-              <strong>API Credentials → Embed Domains</strong> so players never get blocked!
+              {!hasActiveByseDom && 'Byse'} rotated subdomain inside{' '}
+              <strong>API Credentials → Embed Domains</strong>.
             </div>
           </div>
         )}
@@ -520,20 +522,21 @@ export default function RemoteInjectPage() {
         ) : (
           <form
             onSubmit={handleStartInject}
-            className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 sm:p-5 space-y-4 mb-6"
+            className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-3 sm:p-4 space-y-3 mb-5"
           >
+            {/* Compact 2-Column 1-Row Target Hosts & Folder Picker */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-2">
-                Select Target Hosts & Destination Folder
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
+                Target Hosts & Folder
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 {hostApis.map((api) => {
                   const isChecked = selectedApiIds.includes(api.id)
                   const folders = foldersByApi[api.id] || []
                   const activeFldId = selectedFolderByApi[api.id] || '0'
                   const activeFolderObj = folders.find((f) => f.fld_id === activeFldId)
                   const activeFolderName =
-                    activeFldId === '0' ? 'Root Folder' : activeFolderObj?.name || 'Root Folder'
+                    activeFldId === '0' ? 'Root' : activeFolderObj?.name || 'Root'
                   const isFoldersLoading = loadingFoldersByApi[api.id]
                   const isDropdownOpen = openDropdownApiId === api.id
 
@@ -541,27 +544,24 @@ export default function RemoteInjectPage() {
                     <div
                       key={api.id}
                       data-folder-dropdown
-                      className={`p-3 rounded-xl border transition relative ${
+                      className={`p-2 rounded-xl border transition relative min-w-0 ${
                         isChecked
-                          ? 'bg-white dark:bg-[#0D1119] border-[#182238] dark:border-[#EE6C4D]/60 shadow-sm'
-                          : 'bg-slate-100/60 dark:bg-[#161D2C]/50 border-slate-200 dark:border-white/10 opacity-75'
+                          ? 'bg-white dark:bg-[#0D1119] border-[#182238] dark:border-[#EE6C4D]/60 shadow-xs'
+                          : 'bg-slate-100/60 dark:bg-[#161D2C]/50 border-slate-200 dark:border-white/10 opacity-70'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-900 dark:text-white min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-900 dark:text-white min-w-0">
                           <input
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => toggleHostSelect(api.id)}
-                            className="accent-[#EE6C4D] w-4 h-4 rounded shrink-0"
+                            className="accent-[#EE6C4D] w-3.5 h-3.5 rounded shrink-0"
                           />
-                          <span className="uppercase text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-slate-600 dark:text-zinc-300 shrink-0">
-                            {api.host_type}
-                          </span>
                           <span className="truncate">{api.label}</span>
                         </label>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -569,68 +569,67 @@ export default function RemoteInjectPage() {
                               setNewFolderName('')
                               setFolderModalApi(api)
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-[10px] font-bold text-slate-700 dark:text-zinc-300 transition cursor-pointer"
+                            className="p-1 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 transition cursor-pointer"
                             title="Create New Folder"
                           >
                             <FolderPlus className="w-3 h-3 text-[#EE6C4D]" />
-                            New
                           </button>
 
                           <button
                             type="button"
                             onClick={() => loadFolders(api.id)}
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
                             title="Refresh Folders"
                           >
-                            <RefreshCw className={`w-3.5 h-3.5 ${isFoldersLoading ? 'animate-spin' : ''}`} />
+                            <RefreshCw className={`w-3 h-3 ${isFoldersLoading ? 'animate-spin' : ''}`} />
                           </button>
                         </div>
                       </div>
 
                       {isChecked && (
-                        <div className="mt-2.5 relative">
+                        <div className="mt-1.5 relative">
                           <button
                             type="button"
                             onClick={() =>
                               setOpenDropdownApiId(isDropdownOpen ? null : api.id)
                             }
-                            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-800 dark:text-zinc-200 transition cursor-pointer"
+                            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-[11px] font-medium text-slate-800 dark:text-zinc-200 transition cursor-pointer"
                           >
-                            <span className="flex items-center gap-2 truncate">
-                              <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                            <span className="flex items-center gap-1.5 truncate">
+                              <Folder className="w-3 h-3 text-amber-500 shrink-0" />
                               <span className="truncate">{activeFolderName}</span>
                             </span>
                             <ChevronDown
-                              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
                                 isDropdownOpen ? 'rotate-180' : ''
                               }`}
                             />
                           </button>
 
                           {isDropdownOpen && (
-                            <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-1.5 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
+                            <div className="absolute left-0 right-0 min-w-[165px] top-full mt-1 z-30 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-1 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setSelectedFolderByApi((prev) => ({ ...prev, [api.id]: '0' }))
                                   setOpenDropdownApiId(null)
                                 }}
-                                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                                   activeFldId === '0'
                                     ? 'bg-[#182238] text-white'
                                     : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
                                 }`}
                               >
-                                <span className="flex items-center gap-2 truncate">
+                                <span className="flex items-center gap-1.5 truncate">
                                   {activeFldId === '0' ? (
-                                    <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                    <FolderOpen className="w-3 h-3 text-[#EE6C4D] shrink-0" />
                                   ) : (
-                                    <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                    <Folder className="w-3 h-3 text-amber-500 shrink-0" />
                                   )}
-                                  Root Folder
+                                  Root
                                 </span>
                                 {activeFldId === '0' && (
-                                  <Check className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                  <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />
                                 )}
                               </button>
 
@@ -647,22 +646,22 @@ export default function RemoteInjectPage() {
                                       }))
                                       setOpenDropdownApiId(null)
                                     }}
-                                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                                       isActive
                                         ? 'bg-[#182238] text-white'
                                         : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
                                     }`}
                                   >
-                                    <span className="flex items-center gap-2 truncate">
+                                    <span className="flex items-center gap-1.5 truncate">
                                       {isActive ? (
-                                        <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                        <FolderOpen className="w-3 h-3 text-[#EE6C4D] shrink-0" />
                                       ) : (
-                                        <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                        <Folder className="w-3 h-3 text-amber-500 shrink-0" />
                                       )}
                                       <span className="truncate">{fl.name}</span>
                                     </span>
                                     {isActive && (
-                                      <Check className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                                      <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />
                                     )}
                                   </button>
                                 )
@@ -677,10 +676,10 @@ export default function RemoteInjectPage() {
               </div>
             </div>
 
-            {/* Pre-Tagging Selector: Gay vs Straight + Optional Extra Tags & Model */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Compact Pre-Tagging + Extra Tags + Model */}
+            <div className="space-y-2.5">
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                   Collection (Pre-Tag)
                 </label>
                 <div className="grid grid-cols-2 bg-slate-200/70 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
@@ -709,49 +708,51 @@ export default function RemoteInjectPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                  Extra Tags (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={extraTags}
-                  onChange={(e) => setExtraTags(e.target.value)}
-                  placeholder="asian, bj, hd"
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
-                />
-              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                    Extra Tags
+                  </label>
+                  <input
+                    type="text"
+                    value={extraTags}
+                    onChange={(e) => setExtraTags(e.target.value)}
+                    placeholder="asian, bj, hd"
+                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                  Model (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  placeholder="Creator name..."
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
-                />
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                    Model
+                  </label>
+                  <input
+                    type="text"
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    placeholder="Creator name..."
+                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  />
+                </div>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Video / Post URLs (One per line)
               </label>
               <textarea
-                rows={4}
+                rows={3}
                 required
                 value={urlsInput}
                 onChange={(e) => setUrlsInput(e.target.value)}
                 placeholder={'https://x.com/user/status/123456\nhttps://www.redgifs.com/watch/...\nhttps://example.com/video.mp4'}
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl p-3 text-xs font-mono text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30 modern-scroll"
+                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl p-2.5 text-xs font-mono text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30 modern-scroll"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
                 Custom Title (Optional — for single URL)
               </label>
               <input
@@ -759,7 +760,7 @@ export default function RemoteInjectPage() {
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder="Leave blank to auto-extract title..."
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
               />
             </div>
 

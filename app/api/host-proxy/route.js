@@ -50,17 +50,18 @@ async function getActiveDomain(hostType) {
 function normalizeFile(f, hostType, embedDomain) {
   const isVidara = hostType === 'vidara'
   const code = f.filecode || f.file_code || f.code || ''
-  const title = f.title || f.file_title || f.name || 'Untitled'
+  const title = f.video_title || f.title || f.file_title || f.name || 'Untitled'
   const thumb =
+    f.player_img ||
     f.thumbnail ||
     f.splash_img ||
     f.single_img ||
     f.file_splash_image ||
     f.file_single_img ||
     ''
-  const rawLen = f.length || f.duration || f.file_length || 0
-  const views = Number(f.views || f.file_views || 0)
-  const created = f.uploaded || f.created || f.file_created || ''
+  const rawLen = f.video_length || f.length || f.duration || f.file_length || 0
+  const views = Number(f.video_views || f.views || f.file_views || 0)
+  const created = f.video_created || f.uploaded || f.created || f.file_created || ''
 
   return {
     filecode: code,
@@ -72,6 +73,43 @@ function normalizeFile(f, hostType, embedDomain) {
     created,
     fld_id: String(f.fld_id || f.folder_id || '0'),
   }
+}
+
+function parseFoldersArray(res, defaultParentId = '0') {
+  const raw =
+    res?.result?.folders ||
+    res?.data?.folders ||
+    (Array.isArray(res?.result) ? res.result : []) ||
+    (Array.isArray(res?.data) ? res.data : []) ||
+    []
+
+  return raw
+    .map((fl) => ({
+      fld_id: String(fl.fld_id || fl.id || ''),
+      name: fl.name || fl.title || 'Folder',
+      parent_id:
+        fl.parent_id !== undefined && fl.parent_id !== null && String(fl.parent_id) !== ''
+          ? String(fl.parent_id)
+          : String(defaultParentId),
+    }))
+    .filter((fl) => Boolean(fl.fld_id))
+}
+
+async function callFirstWorkingEndpoint(endpoints) {
+  let lastRes = null
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' }).then((r) => r.json())
+      lastRes = res
+      const status = Number(res?.status || 200)
+      if (status < 400 && !res?.error) {
+        return { ok: true, res }
+      }
+    } catch {
+      // try next
+    }
+  }
+  return { ok: false, res: lastRes }
 }
 
 export async function GET(request) {
@@ -100,17 +138,22 @@ export async function GET(request) {
     const key = apiRow.api_key.trim()
     const embedDomain = await getActiveDomain(hostType)
 
+    let rootFoldersUrl = ''
     let foldersUrl = ''
     let filesUrl = ''
 
     if (hostType === 'vidara') {
+      rootFoldersUrl = `${baseUrl}/folder/list?api_key=${encodeURIComponent(key)}`
       foldersUrl = `${baseUrl}/folder/list?api_key=${encodeURIComponent(key)}${
         fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
       filesUrl = `${baseUrl}/video/list?api_key=${encodeURIComponent(key)}&page=${page}&limit=100${
-        fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+        fldId !== '0'
+          ? `&fld_id=${encodeURIComponent(fldId)}&folder_id=${encodeURIComponent(fldId)}`
+          : ''
       }`
     } else {
+      rootFoldersUrl = `${baseUrl}/folder/list?key=${encodeURIComponent(key)}`
       foldersUrl = `${baseUrl}/folder/list?key=${encodeURIComponent(key)}${
         fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
@@ -119,27 +162,59 @@ export async function GET(request) {
       }`
     }
 
-    const [foldersRes, filesRes] = await Promise.all([
+    const [foldersRes, rootFoldersRes, filesRes] = await Promise.all([
       fetch(foldersUrl, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      fldId !== '0'
+        ? fetch(rootFoldersUrl, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}))
+        : Promise.resolve(null),
       fetch(filesUrl, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
     ])
 
-    const rawFolders =
-      foldersRes?.result?.folders ||
-      (Array.isArray(foldersRes?.result) ? foldersRes.result : []) ||
-      []
+    const currentList = parseFoldersArray(foldersRes, fldId)
+    const rootList = rootFoldersRes ? parseFoldersArray(rootFoldersRes, '0') : currentList
 
-    const rawFiles =
+    // Determine whether host returned a flat/root list vs true child folders for fldId
+    const returnedSelfOrRoot =
+      fldId !== '0' &&
+      (currentList.some((fl) => fl.fld_id === String(fldId)) ||
+        currentList.some((fl) => fl.parent_id !== String(fldId) && fl.parent_id === '0'))
+
+    const folders =
+      fldId === '0'
+        ? currentList.filter((fl) => fl.parent_id === '0')
+        : returnedSelfOrRoot
+        ? currentList.filter((fl) => fl.parent_id === String(fldId) && fl.fld_id !== String(fldId))
+        : currentList.filter((fl) => fl.fld_id !== String(fldId))
+
+    // Merge root + current child folders for full tree navigation
+    const treeMap = new Map()
+    for (const fl of rootList) treeMap.set(fl.fld_id, fl)
+    for (const fl of folders) treeMap.set(fl.fld_id, fl)
+    const allFolders = Array.from(treeMap.values())
+
+    let rawFiles =
       filesRes?.result?.videos ||
       filesRes?.result?.files ||
+      filesRes?.data?.videos ||
+      filesRes?.data?.files ||
       (Array.isArray(filesRes?.result) ? filesRes.result : []) ||
+      (Array.isArray(filesRes?.data) ? filesRes.data : []) ||
       []
 
-    const folders = rawFolders.map((fl) => ({
-      fld_id: String(fl.fld_id || fl.id || ''),
-      name: fl.name || fl.title || 'Folder',
-      parent_id: String(fl.parent_id || '0'),
-    }))
+    // Guard against host APIs that ignore fld_id and return all files
+    if (fldId !== '0' && Array.isArray(rawFiles) && rawFiles.length > 0) {
+      const hasFolderMeta = rawFiles.some(
+        (f) => f.fld_id !== undefined || f.folder_id !== undefined
+      )
+      const hasNonZeroFolders = rawFiles.some(
+        (f) => String(f.fld_id ?? f.folder_id ?? '0') !== '0'
+      )
+      if (hasFolderMeta && hasNonZeroFolders) {
+        rawFiles = rawFiles.filter(
+          (f) => String(f.fld_id ?? f.folder_id ?? '0') === String(fldId)
+        )
+      }
+    }
 
     const files = rawFiles.map((f) => normalizeFile(f, hostType, embedDomain))
 
@@ -148,6 +223,7 @@ export async function GET(request) {
       hostType,
       embedDomain,
       folders,
+      allFolders,
       files,
     })
   } catch (error) {
@@ -206,7 +282,9 @@ export async function POST(request) {
           : `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`
 
       const infoRes = await fetch(infoUrl, { cache: 'no-store' }).then((r) => r.json())
-      const rawItem = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
+      const rawItem =
+        infoRes?.data ||
+        (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
 
       if (!rawItem) {
         return NextResponse.json({ error: 'Video not found on host.' }, { status: 404 })
@@ -261,6 +339,61 @@ export async function POST(request) {
 
       const createdFldId = String(res?.result?.fld_id || res?.result?.id || '')
       return NextResponse.json({ success: true, fld_id: createdFldId, result: res })
+    }
+
+    if (action === 'rename_folder') {
+      const fldId = String(body.fldId || '').trim()
+      const name = String(body.name || '').trim()
+      if (!fldId || fldId === '0' || !name) {
+        return NextResponse.json({ error: 'Missing fldId or folder name' }, { status: 400 })
+      }
+
+      const endpoints =
+        hostType === 'vidara'
+          ? [
+              `${baseUrl}/folder/rename?api_key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
+              `${baseUrl}/folder/edit?api_key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
+            ]
+          : [
+              `${baseUrl}/folder/edit?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
+              `${baseUrl}/folder/rename?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
+            ]
+
+      const { ok, res } = await callFirstWorkingEndpoint(endpoints)
+      if (!ok) {
+        return NextResponse.json(
+          { error: res?.msg || res?.message || 'Host failed to rename folder' },
+          { status: 400 }
+        )
+      }
+      return NextResponse.json({ success: true, result: res })
+    }
+
+    if (action === 'delete_folder') {
+      const fldId = String(body.fldId || '').trim()
+      if (!fldId || fldId === '0') {
+        return NextResponse.json({ error: 'Missing fldId' }, { status: 400 })
+      }
+
+      const endpoints =
+        hostType === 'vidara'
+          ? [
+              `${baseUrl}/folder/delete?api_key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}`,
+              `${baseUrl}/folder/remove?api_key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}`,
+            ]
+          : [
+              `${baseUrl}/folder/delete?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}`,
+              `${baseUrl}/folder/remove?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}`,
+            ]
+
+      const { ok, res } = await callFirstWorkingEndpoint(endpoints)
+      if (!ok) {
+        return NextResponse.json(
+          { error: res?.msg || res?.message || 'Host failed to delete folder' },
+          { status: 400 }
+        )
+      }
+      return NextResponse.json({ success: true, result: res })
     }
 
     if (action === 'rename_file') {

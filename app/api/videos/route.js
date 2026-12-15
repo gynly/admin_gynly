@@ -72,9 +72,9 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
   const filecode = extractFileCode(url)
   if (!filecode) return null
 
-  const cacheKey = `${hostType}:${filecode}`
+  const cacheKey = `v3:${hostType}:${filecode}`
   const cached = thumbCache.get(cacheKey)
-  if (cached && Date.now() - cached.ts < CACHE_TTL_MS && cached.thumbnail) {
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS && cached.thumbnail && cached.duration) {
     return cached
   }
 
@@ -87,39 +87,77 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
         const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
         const res = await fetch(
           `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(filecode)}`,
-          { signal: AbortSignal.timeout(2500), cache: 'no-store' }
+          { signal: AbortSignal.timeout(4500), cache: 'no-store' }
         ).then((r) => r.json()).catch(() => null)
 
         const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
-        thumbnail = info?.thumbnail || info?.splash_img || info?.single_img || ''
-        duration = formatDuration(info?.length || info?.duration, true)
+        thumbnail =
+          info?.player_img ||
+          info?.thumbnail ||
+          info?.splash_img ||
+          info?.single_img ||
+          ''
+        duration = formatDuration(
+          info?.video_length || info?.length || info?.duration || info?.file_length,
+          true
+        )
       }
 
-      if (!thumbnail) {
-        const streamRes = await fetch('https://vidara.so/api/stream', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0',
-            Referer: `https://vidara.so/e/${filecode}`,
-          },
-          body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
-          signal: AbortSignal.timeout(2500),
-          cache: 'no-store',
-        }).then((r) => r.json()).catch(() => null)
+      if (!thumbnail || !duration) {
+        let streamOrigin = 'https://vidara.so'
+        try {
+          streamOrigin = new URL(url).origin
+        } catch {
+          // fallback
+        }
+        const originsToTry =
+          streamOrigin !== 'https://vidara.so'
+            ? [streamOrigin, 'https://vidara.so']
+            : ['https://vidara.so']
 
-        if (streamRes?.thumbnail) thumbnail = streamRes.thumbnail
+        for (const origin of originsToTry) {
+          const streamRes = await fetch(`${origin}/api/stream`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'Mozilla/5.0',
+              Referer: `${origin}/e/${filecode}`,
+            },
+            body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
+            signal: AbortSignal.timeout(3500),
+            cache: 'no-store',
+          }).then((r) => r.json()).catch(() => null)
+
+          if (streamRes) {
+            if (!thumbnail && streamRes.thumbnail) thumbnail = streamRes.thumbnail
+            if (!duration && (streamRes.duration || streamRes.length || streamRes.video_length)) {
+              duration = formatDuration(
+                streamRes.duration || streamRes.length || streamRes.video_length,
+                false
+              )
+            }
+            if (thumbnail && duration) break
+          }
+        }
       }
     } else if ((hostType === 'byse' || hostType === 'lulu') && apiRow?.api_key) {
       const base = (apiRow.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
       const res = await fetch(
         `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
-        { signal: AbortSignal.timeout(2500), cache: 'no-store' }
+        { signal: AbortSignal.timeout(4500), cache: 'no-store' }
       ).then((r) => r.json()).catch(() => null)
 
       const info = Array.isArray(res?.result) ? res.result[0] : res?.result
-      thumbnail = info?.file_single_img || info?.file_splash_image || info?.thumbnail || ''
-      duration = formatDuration(info?.file_length || info?.length, false)
+      thumbnail =
+        info?.file_single_img ||
+        info?.file_splash_image ||
+        info?.player_img ||
+        info?.thumbnail ||
+        ''
+      duration = formatDuration(
+        info?.file_length || info?.length || info?.video_length || info?.duration,
+        false
+      )
     }
   } catch {
     // ignore timeout
@@ -127,7 +165,7 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
 
   if (thumbnail || duration) {
     const entry = { thumbnail, duration, ts: Date.now() }
-    if (thumbnail) thumbCache.set(cacheKey, entry)
+    if (thumbnail && duration) thumbCache.set(cacheKey, entry)
     return entry
   }
   return null

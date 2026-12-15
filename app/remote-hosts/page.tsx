@@ -6,8 +6,8 @@ import Sidebar from '@/app/components/Sidebar'
 import {
   HardDrive,
   Folder,
+  FolderOpen,
   FolderPlus,
-  ArrowLeft,
   Edit3,
   Trash2,
   FolderInput,
@@ -20,6 +20,7 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   X,
   SearchX,
 } from 'lucide-react'
@@ -54,12 +55,10 @@ export default function RemoteHostsPage() {
   const [selectedApiId, setSelectedApiId] = useState<string>('')
   const [currentFldId, setCurrentFldId] = useState<string>('0')
   const [page, setPage] = useState<number>(1)
-  const [folderHistory, setFolderHistory] = useState<{ id: string; name: string }[]>([
-    { id: '0', name: 'Root' },
-  ])
 
-  const [folders, setFolders] = useState<HostFolder[]>([])
-  const [rootFolders, setRootFolders] = useState<HostFolder[]>([])
+  const [treeFolders, setTreeFolders] = useState<HostFolder[]>([])
+  const [expandedFolderIds, setExpandedFolderIds] = useState<string[]>(['0'])
+  const [showFolderTree, setShowFolderTree] = useState(true)
   const [files, setFiles] = useState<HostFile[]>([])
   const [loading, setLoading] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
@@ -68,14 +67,19 @@ export default function RemoteHostsPage() {
   const [selectedCodes, setSelectedCodes] = useState<string[]>([])
   const [copiedCode, setCopiedCode] = useState<string | null>(null)
 
-  // Modals
+  // File Modals
   const [editTarget, setEditTarget] = useState<HostFile | null>(null)
   const [editTitleInput, setEditTitleInput] = useState('')
-  const [newFolderOpen, setNewFolderOpen] = useState(false)
-  const [newFolderName, setNewFolderName] = useState('')
   const [moveModalOpen, setMoveModalOpen] = useState(false)
   const [moveTargets, setMoveTargets] = useState<string[]>([])
   const [targetMoveFldId, setTargetMoveFldId] = useState('0')
+
+  // Folder Modals
+  const [newFolderOpen, setNewFolderOpen] = useState(false)
+  const [newFolderName, setNewFolderName] = useState('')
+  const [editFolderTarget, setEditFolderTarget] = useState<HostFolder | null>(null)
+  const [editFolderName, setEditFolderName] = useState('')
+
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -103,11 +107,19 @@ export default function RemoteHostsPage() {
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to load host storage')
-      setFolders(data.folders || [])
+
       setFiles(data.files || [])
-      if (fldId === '0') {
-        setRootFolders(data.folders || [])
-      }
+
+      const incomingFolders: HostFolder[] = data.allFolders || data.folders || []
+      setTreeFolders((prev) => {
+        if (fldId === '0') {
+          return incomingFolders
+        }
+        const map = new Map<string, HostFolder>()
+        for (const f of prev) map.set(f.fld_id, f)
+        for (const f of incomingFolders) map.set(f.fld_id, f)
+        return Array.from(map.values())
+      })
     } catch (e) {
       setStatusMsg({
         type: 'err',
@@ -129,6 +141,20 @@ export default function RemoteHostsPage() {
       f.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       f.filecode.toLowerCase().includes(searchQuery.toLowerCase())
   )
+
+  const selectFolder = (fldId: string) => {
+    setCurrentFldId(fldId)
+    setPage(1)
+    if (fldId !== '0' && !expandedFolderIds.includes(fldId)) {
+      setExpandedFolderIds((prev) => [...prev, fldId])
+    }
+  }
+
+  const toggleExpandFolder = (fldId: string) => {
+    setExpandedFolderIds((prev) =>
+      prev.includes(fldId) ? prev.filter((id) => id !== fldId) : [...prev, fldId]
+    )
+  }
 
   const toggleSelect = (code: string) => {
     setSelectedCodes((prev) =>
@@ -211,6 +237,75 @@ export default function RemoteHostsPage() {
     setBusy(false)
   }
 
+  const handleRenameFolderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editFolderTarget || !editFolderName.trim()) return
+    setBusy(true)
+    setStatusMsg(null)
+
+    try {
+      const res = await fetch('/api/host-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'rename_folder',
+          apiId: selectedApiId,
+          fldId: editFolderTarget.fld_id,
+          name: editFolderName.trim(),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Folder rename failed')
+
+      setTreeFolders((prev) =>
+        prev.map((fl) =>
+          fl.fld_id === editFolderTarget.fld_id ? { ...fl, name: editFolderName.trim() } : fl
+        )
+      )
+      setEditFolderTarget(null)
+      setStatusMsg({ type: 'ok', text: 'Folder renamed!' })
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Folder rename failed',
+      })
+    }
+    setBusy(false)
+  }
+
+  const handleDeleteFolder = async (folder: HostFolder) => {
+    if (!confirm(`Delete folder "${folder.name}" from the remote host?`)) return
+    setBusy(true)
+    setStatusMsg(null)
+
+    try {
+      const res = await fetch('/api/host-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete_folder',
+          apiId: selectedApiId,
+          fldId: folder.fld_id,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Folder delete failed')
+
+      setTreeFolders((prev) => prev.filter((fl) => fl.fld_id !== folder.fld_id))
+      if (currentFldId === folder.fld_id) {
+        setCurrentFldId('0')
+        setPage(1)
+      }
+      setStatusMsg({ type: 'ok', text: `Deleted folder "${folder.name}"!` })
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Folder delete failed',
+      })
+    }
+    setBusy(false)
+  }
+
   const handleMoveSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (moveTargets.length === 0) return
@@ -275,7 +370,94 @@ export default function RemoteHostsPage() {
     setBusy(false)
   }
 
-  const availableMoveFolders = folders.length > 0 ? folders : rootFolders
+  const activeFolderName =
+    currentFldId === '0'
+      ? 'Root'
+      : treeFolders.find((f) => f.fld_id === currentFldId)?.name || 'Folder'
+
+  const renderTreeNodes = (parentId: string, depth = 0): React.ReactNode => {
+    const children = treeFolders
+      .filter((fl) => String(fl.parent_id || '0') === String(parentId))
+      .sort((a, b) => a.name.localeCompare(b.name))
+
+    if (children.length === 0) return null
+
+    return children.map((fl) => {
+      const hasChildren = treeFolders.some(
+        (c) => String(c.parent_id || '0') === String(fl.fld_id)
+      )
+      const isExpanded = expandedFolderIds.includes(fl.fld_id)
+      const isSelected = currentFldId === fl.fld_id
+
+      return (
+        <div key={fl.fld_id}>
+          <div
+            style={{ paddingLeft: `${depth * 14 + 6}px` }}
+            className={`group flex items-center justify-between gap-1.5 pr-1.5 py-1 rounded-lg text-[11.5px] transition ${
+              isSelected
+                ? 'bg-[#EE6C4D]/15 text-[#EE6C4D] font-bold'
+                : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/5'
+            }`}
+          >
+            <div className="flex items-center gap-1 min-w-0 flex-1">
+              {hasChildren ? (
+                <button
+                  type="button"
+                  onClick={() => toggleExpandFolder(fl.fld_id)}
+                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer shrink-0"
+                >
+                  {isExpanded ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3" />
+                  )}
+                </button>
+              ) : (
+                <span className="w-4 shrink-0" />
+              )}
+
+              <button
+                type="button"
+                onClick={() => selectFolder(fl.fld_id)}
+                className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer py-0.5"
+              >
+                {isSelected ? (
+                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                ) : (
+                  <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                )}
+                <span className="truncate">{fl.name}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditFolderTarget(fl)
+                  setEditFolderName(fl.name)
+                }}
+                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                title="Rename Folder"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteFolder(fl)}
+                className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-500/20 text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                title="Delete Folder"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {hasChildren && isExpanded && renderTreeNodes(fl.fld_id, depth + 1)}
+        </div>
+      )
+    })
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-20 transition-colors">
@@ -287,16 +469,16 @@ export default function RemoteHostsPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-5 flex-1">
+      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
         {/* Header & Host Switcher */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
           <div>
             <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <HardDrive className="w-5 h-5 text-[#EE6C4D]" />
               Remote Hosts Manager
             </h1>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Edit, rename, move, or delete files directly on Vidara, Byse & LuluStream
+              Edit, rename, move, or delete folders & files on Vidara, Byse & LuluStream
             </p>
           </div>
 
@@ -307,10 +489,10 @@ export default function RemoteHostsPage() {
                 onChange={(e) => {
                   setSelectedApiId(e.target.value)
                   setCurrentFldId('0')
+                  setTreeFolders([])
                   setPage(1)
-                  setFolderHistory([{ id: '0', name: 'Root' }])
                 }}
-                className="bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
               >
                 {hostApis.map((api) => (
                   <option key={api.id} value={api.id}>
@@ -333,7 +515,7 @@ export default function RemoteHostsPage() {
 
         {statusMsg && (
           <div
-            className={`mb-4 p-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+            className={`mb-3 p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${
               statusMsg.type === 'ok'
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
                 : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
@@ -355,58 +537,49 @@ export default function RemoteHostsPage() {
             No active Vidara / Byse / LuluStream APIs found. Add them in <strong>API Credentials</strong> first!
           </div>
         ) : (
-          <div className="space-y-4">
-            {/* Breadcrumbs + Toolbar */}
+          <div className="space-y-3">
+            {/* Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                {folderHistory.length > 1 && (
+              <div className="flex items-center gap-1.5 text-xs">
+                {currentFldId !== '0' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const next = folderHistory.slice(0, -1)
-                      setFolderHistory(next)
-                      setCurrentFldId(next[next.length - 1].id)
-                      setPage(1)
-                    }}
-                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                    onClick={() => selectFolder('0')}
+                    className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                    title="Back to Root"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                   </button>
                 )}
-                {folderHistory.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setFolderHistory(folderHistory.slice(0, idx + 1))
-                      setCurrentFldId(item.id)
-                      setPage(1)
-                    }}
-                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                      idx === folderHistory.length - 1
-                        ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
-                        : 'bg-slate-100 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-white/10'
+                <button
+                  type="button"
+                  onClick={() => setShowFolderTree((p) => !p)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-800 dark:text-zinc-200 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D]" />
+                  <span>{activeFolderName}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      showFolderTree ? 'rotate-180' : ''
                     }`}
-                  >
-                    {item.name}
-                  </button>
-                ))}
+                  />
+                </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setNewFolderOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  New Folder
+                  New
                 </button>
 
                 <button
                   type="button"
                   onClick={toggleSelectAll}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
                 >
                   {filteredFiles.length > 0 &&
                   filteredFiles.every((f) => selectedCodes.includes(f.filecode)) ? (
@@ -419,26 +592,23 @@ export default function RemoteHostsPage() {
               </div>
             </div>
 
-            {/* Folders Grid */}
-            {folders.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {folders.map((fl) => (
-                  <button
-                    key={fl.fld_id}
-                    type="button"
-                    onClick={() => {
-                      setFolderHistory((prev) => [...prev, { id: fl.fld_id, name: fl.name }])
-                      setCurrentFldId(fl.fld_id)
-                      setPage(1)
-                    }}
-                    className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#121826] hover:bg-slate-100 dark:hover:bg-white/5 border border-slate-200 dark:border-white/10 text-left transition cursor-pointer"
-                  >
-                    <Folder className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200 truncate">
-                      {fl.name}
-                    </span>
-                  </button>
-                ))}
+            {/* Compact Collapsible Folder Tree */}
+            {showFolderTree && (
+              <div className="bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl p-2 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => selectFolder('0')}
+                  className={`w-full flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] text-left transition cursor-pointer ${
+                    currentFldId === '0'
+                      ? 'bg-[#EE6C4D]/15 text-[#EE6C4D] font-bold'
+                      : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                  <span>Root ({treeFolders.length} folders)</span>
+                </button>
+
+                {renderTreeNodes('0', 1)}
               </div>
             )}
 
@@ -450,9 +620,11 @@ export default function RemoteHostsPage() {
                 ))}
               </div>
             ) : filteredFiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-slate-400 dark:text-zinc-500 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl">
+              <div className="flex flex-col items-center justify-center py-14 text-slate-400 dark:text-zinc-500 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl">
                 <SearchX className="w-9 h-9 mb-2 opacity-60" />
-                <p className="text-xs font-semibold text-slate-600 dark:text-zinc-300">No files found in this folder.</p>
+                <p className="text-xs font-semibold text-slate-600 dark:text-zinc-300">
+                  No files found in &ldquo;{activeFolderName}&rdquo;.
+                </p>
               </div>
             ) : (
               <div className="video-grid-4">
@@ -638,7 +810,7 @@ export default function RemoteHostsPage() {
         </div>
       )}
 
-      {/* RENAME / EDIT MODAL */}
+      {/* RENAME FILE MODAL */}
       {editTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <form
@@ -690,6 +862,59 @@ export default function RemoteHostsPage() {
         </div>
       )}
 
+      {/* RENAME FOLDER MODAL */}
+      {editFolderTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleRenameFolderSubmit}
+            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Rename Folder</h3>
+              <button
+                type="button"
+                onClick={() => setEditFolderTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+                Folder Name
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={editFolderName}
+                onChange={(e) => setEditFolderName(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238]"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditFolderTarget(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 py-2 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Name
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* NEW FOLDER MODAL */}
       {newFolderOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -698,7 +923,12 @@ export default function RemoteHostsPage() {
             className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create New Folder</h3>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create New Folder</h3>
+                <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+                  Inside: {activeFolderName}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setNewFolderOpen(false)}
@@ -715,6 +945,7 @@ export default function RemoteHostsPage() {
               <input
                 type="text"
                 required
+                autoFocus
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder="e.g. Asian Pack 2026"
@@ -773,7 +1004,7 @@ export default function RemoteHostsPage() {
                 className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
               >
                 <option value="0">Root Folder</option>
-                {availableMoveFolders.map((fl) => (
+                {treeFolders.map((fl) => (
                   <option key={fl.fld_id} value={fl.fld_id}>
                     {fl.name}
                   </option>
