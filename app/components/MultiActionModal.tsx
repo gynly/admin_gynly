@@ -12,6 +12,7 @@ import {
   Loader2,
   Check,
   AlertTriangle,
+  Plus,
 } from 'lucide-react'
 
 export interface VideoItem {
@@ -66,13 +67,10 @@ export default function MultiActionModal({
 }: MultiActionModalProps) {
   const [tab, setTab] = useState<ActionTab>(initialTab)
   const [busy, setBusy] = useState(false)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  // Model State
   const [models, setModels] = useState<ModelItem[]>([])
   const [modelInput, setModelInput] = useState('')
-
-  // Tags State
   const [tagsInput, setTagsInput] = useState('')
 
   // Bookmark State
@@ -81,11 +79,15 @@ export default function MultiActionModal({
   const [mvChannels, setMvChannels] = useState<MyVidsterChannel[]>([])
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [selectedChannelId, setSelectedChannelId] = useState<string>('')
-  const [privacy, setPrivacy] = useState<'0' | '1' | '2'>('0')
-  const [contentMeta, setContentMeta] = useState<'2' | '1'>('2')
-  const [siteUrl, setSiteUrl] = useState('https://gaynly.vercel.app')
+  const [privacy, setPrivacy] = useState<'2' | '0' | '1'>('2')
+  const [siteUrl, setSiteUrl] = useState('https://gaynly.site')
   const [mvProgress, setMvProgress] = useState<string>('')
   const [xTweetText, setXTweetText] = useState('')
+
+  // Manual Channel Modal
+  const [manualChOpen, setManualChOpen] = useState(false)
+  const [manualChId, setManualChId] = useState('')
+  const [manualChName, setManualChName] = useState('')
 
   useEffect(() => {
     if (!isOpen) return
@@ -94,17 +96,15 @@ export default function MultiActionModal({
     setMvProgress('')
 
     const savedDomain = localStorage.getItem('gaynly_client_domain')
-    const baseDomain = savedDomain || 'https://gaynly.vercel.app'
+    const baseDomain = savedDomain || 'https://gaynly.site'
     setSiteUrl(baseDomain)
 
-    // Pre-fill X.com tweet preview
     const tweetLines = selectedVideos
       .slice(0, 3)
       .map((v) => `${v.title}\n${baseDomain.replace(/\/+$/, '')}/player/${v.id}`)
       .join('\n\n')
     setXTweetText(tweetLines)
 
-    // Load models & MyVidster accounts
     fetch('/api/models')
       .then((r) => r.json())
       .then((d) => {
@@ -143,7 +143,7 @@ export default function MultiActionModal({
       onSuccess()
       onClose()
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Delete failed')
+      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Delete failed' })
     }
     setBusy(false)
   }
@@ -167,7 +167,7 @@ export default function MultiActionModal({
       onSuccess()
       onClose()
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Failed to tag model')
+      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to tag model' })
     }
     setBusy(false)
   }
@@ -191,7 +191,7 @@ export default function MultiActionModal({
       onSuccess()
       onClose()
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Failed to add tags')
+      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to add tags' })
     }
     setBusy(false)
   }
@@ -210,16 +210,56 @@ export default function MultiActionModal({
       if (!res.ok) throw new Error(data.error || 'Channel sync failed')
       setMvChannels(data.channels || [])
       if (data.channels?.length > 0) setSelectedChannelId(String(data.channels[0].channel_id))
-      setStatusMsg(`Synced ${data.channels?.length || 0} channels!`)
+      setStatusMsg({ type: 'ok', text: `Synced ${data.channels?.length || 0} channel(s)!` })
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Sync failed')
+      setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Sync failed' })
     }
     setBusy(false)
   }
 
+  const handleAddManualChannel = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!manualChId.trim() || !manualChName.trim()) return
+    const selAcc = mvAccounts.find((a) => String(a.id) === selectedAccountId)
+
+    try {
+      const res = await fetch('/api/myvidster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_channel_manual',
+          channelId: manualChId.trim(),
+          channelName: manualChName.trim(),
+          userId: selAcc?.client_id || '',
+          accountId: selectedAccountId,
+        }),
+      })
+      const data = await res.json()
+      if (res.ok && data.data) {
+        setMvChannels((prev) => {
+          const exists = prev.some((c) => c.channel_id === data.data.channel_id)
+          return exists
+            ? prev.map((c) => (c.channel_id === data.data.channel_id ? data.data : c))
+            : [...prev, data.data]
+        })
+        setSelectedChannelId(data.data.channel_id)
+        setManualChOpen(false)
+        setManualChId('')
+        setManualChName('')
+        setStatusMsg({ type: 'ok', text: `Added channel ${data.data.name}!` })
+      }
+    } catch {
+      // silent
+    }
+  }
+
   const handleMyVidsterQueue = async () => {
     if (!selectedAccountId) {
-      setStatusMsg('Please add a MyVidster account in API Credentials first.')
+      setStatusMsg({ type: 'err', text: 'Please add a MyVidster account in API Credentials first.' })
+      return
+    }
+    if (!selectedChannelId) {
+      setStatusMsg({ type: 'err', text: 'Channel ID is required! Click "+ Manual" or "Sync" to pick your channel.' })
       return
     }
     localStorage.setItem('gaynly_client_domain', siteUrl)
@@ -227,9 +267,11 @@ export default function MultiActionModal({
     setStatusMsg(null)
 
     let successCount = 0
+    let lastError = ''
+
     for (let i = 0; i < selectedVideos.length; i++) {
       const vid = selectedVideos[i]
-      setMvProgress(`Bookmarking ${i + 1} / ${selectedVideos.length}: ${vid.title}`)
+      setMvProgress(`[${i + 1}/${selectedVideos.length}] Bookmarking: ${vid.title}`)
 
       try {
         const res = await fetch('/api/myvidster', {
@@ -240,18 +282,21 @@ export default function MultiActionModal({
             accountId: selectedAccountId,
             channelId: selectedChannelId,
             privacy,
-            contentMeta,
             siteUrl,
             video: vid,
           }),
         })
-        if (res.ok) successCount++
-      } catch {
-        // continue queue
+        const data = await res.json()
+        if (res.ok) {
+          successCount++
+        } else {
+          lastError = data.error || 'Server error'
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Network error'
       }
 
       if (i < selectedVideos.length - 1) {
-        // Rate limit protection: 65s pause every 14 videos, otherwise 4.2s
         const waitMs = (i + 1) % 14 === 0 ? 65000 : 4200
         setMvProgress(
           waitMs > 5000
@@ -264,8 +309,16 @@ export default function MultiActionModal({
 
     setBusy(false)
     setMvProgress('')
-    setStatusMsg(`Finished! ${successCount} / ${selectedVideos.length} bookmarked to MyVidster.`)
-    onSuccess()
+
+    if (successCount === selectedVideos.length) {
+      setStatusMsg({ type: 'ok', text: `Success! ${successCount} video(s) bookmarked to MyVidster.` })
+      onSuccess()
+    } else {
+      setStatusMsg({
+        type: 'err',
+        text: `${successCount} / ${selectedVideos.length} succeeded. Error: ${lastError}`,
+      })
+    }
   }
 
   const handlePostToX = async () => {
@@ -273,7 +326,6 @@ export default function MultiActionModal({
     const intentUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(xTweetText)}`
     window.open(intentUrl, '_blank', 'noopener,noreferrer')
 
-    // Mark as bookmarked in Supabase
     await fetch('/api/videos', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -286,7 +338,6 @@ export default function MultiActionModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 select-none">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto">
-        {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
@@ -311,12 +362,18 @@ export default function MultiActionModal({
         </div>
 
         {statusMsg && (
-          <div className="mb-3 p-2.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-slate-800">
-            {statusMsg}
+          <div
+            className={`mb-3 p-2.5 rounded-lg border text-xs font-semibold ${
+              statusMsg.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}
+          >
+            {statusMsg.text}
           </div>
         )}
 
-        {/* TAB 0: MENU PICKER */}
+        {/* TAB 0: MENU */}
         {tab === 'menu' && (
           <div className="grid grid-cols-1 gap-2">
             <button
@@ -377,13 +434,13 @@ export default function MultiActionModal({
           </div>
         )}
 
-        {/* TAB 1: DELETE CONFIRM */}
+        {/* TAB 1: DELETE */}
         {tab === 'delete' && (
           <div className="space-y-4">
             <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5">
               <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
               <p className="text-xs text-red-700 leading-relaxed">
-                Are you sure you want to delete <strong>{selectedVideos.length}</strong> video(s) from your GAYNly database? This cannot be undone.
+                Are you sure you want to delete <strong>{selectedVideos.length}</strong> video(s)? This cannot be undone.
               </p>
             </div>
             <div className="flex gap-2">
@@ -391,7 +448,7 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setTab('menu')}
                 disabled={busy}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 transition cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer"
               >
                 Back
               </button>
@@ -399,7 +456,7 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleBulkDelete}
                 disabled={busy}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                 Delete Now
@@ -408,7 +465,7 @@ export default function MultiActionModal({
           </div>
         )}
 
-        {/* TAB 2: TAG TO MODEL */}
+        {/* TAB 2: MODEL */}
         {tab === 'model' && (
           <div className="space-y-3">
             <div>
@@ -419,32 +476,23 @@ export default function MultiActionModal({
                 type="text"
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
-                placeholder="Type model name or pick below..."
-                className="w-full bg-slate-50 border border-slate-200 focus:border-[#182238] rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
+                placeholder="Type model name..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
               />
             </div>
 
             {models.length > 0 && (
-              <div>
-                <p className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">
-                  Existing Models
-                </p>
-                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
-                  {models.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setModelInput(m.name)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                        modelInput.toLowerCase() === m.name.toLowerCase()
-                          ? 'bg-[#182238] text-white border-[#182238]'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#EE6C4D]'
-                      }`}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                {models.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setModelInput(m.name)}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-50 text-slate-700 border-slate-200 hover:border-[#EE6C4D] cursor-pointer"
+                  >
+                    {m.name}
+                  </button>
+                ))}
               </div>
             )}
 
@@ -460,50 +508,28 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleAssignModel}
                 disabled={busy || !modelInput.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#182238] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#182238] text-white text-xs font-bold cursor-pointer"
               >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                 Save Model
               </button>
             </div>
           </div>
         )}
 
-        {/* TAB 3: ADD TAGS */}
+        {/* TAB 3: TAGS */}
         {tab === 'tags' && (
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Tags to Append (comma-separated)
+                Tags to Append (comma-separated, without #)
               </label>
               <input
                 type="text"
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="e.g. asian, hd, featured, str8"
-                className="w-full bg-slate-50 border border-slate-200 focus:border-[#182238] rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
+                placeholder="asian, twink, hd"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none"
               />
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {['gay', 'str8', 'asian', 'bareback', 'twink', 'hunk', 'hd'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    const list = tagsInput
-                      .split(',')
-                      .map((t) => t.trim())
-                      .filter(Boolean)
-                    if (!list.includes(preset)) {
-                      setTagsInput([...list, preset].join(', '))
-                    }
-                  }}
-                  className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                >
-                  +{preset}
-                </button>
-              ))}
             </div>
 
             <div className="flex gap-2 pt-2">
@@ -518,27 +544,23 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleAddTags}
                 disabled={busy || !tagsInput.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer"
               >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tag className="w-4 h-4" />}
                 Add Tags
               </button>
             </div>
           </div>
         )}
 
-        {/* TAB 4: BOOKMARK TO MYVIDSTER OR X.COM */}
+        {/* TAB 4: BOOKMARK */}
         {tab === 'bookmark' && (
           <div className="space-y-3">
-            {/* Platform Switch */}
             <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl gap-1">
               <button
                 type="button"
                 onClick={() => setBookmarkPlatform('myvidster')}
                 className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  bookmarkPlatform === 'myvidster'
-                    ? 'bg-white text-[#182238] shadow-sm'
-                    : 'text-slate-500'
+                  bookmarkPlatform === 'myvidster' ? 'bg-white text-[#182238] shadow-sm' : 'text-slate-500'
                 }`}
               >
                 MyVidster
@@ -547,9 +569,7 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setBookmarkPlatform('x')}
                 className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  bookmarkPlatform === 'x'
-                    ? 'bg-white text-[#182238] shadow-sm'
-                    : 'text-slate-500'
+                  bookmarkPlatform === 'x' ? 'bg-white text-[#182238] shadow-sm' : 'text-slate-500'
                 }`}
               >
                 X.com (Twitter)
@@ -572,18 +592,16 @@ export default function MultiActionModal({
               <div className="space-y-2.5">
                 {mvAccounts.length === 0 ? (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                    No MyVidster API credentials found yet. Add one in <strong>API Credentials</strong> from the menu!
+                    No MyVidster API credentials found. Add one in <strong>API Credentials</strong> first!
                   </p>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Account
-                      </label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Account</label>
                       <select
                         value={selectedAccountId}
                         onChange={(e) => setSelectedAccountId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 outline-none"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
                       >
                         {mvAccounts.map((acc) => (
                           <option key={acc.id} value={acc.id}>
@@ -595,55 +613,58 @@ export default function MultiActionModal({
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-bold text-slate-600">Channel</label>
-                        <button
-                          type="button"
-                          onClick={handleSyncChannels}
-                          disabled={busy}
-                          className="text-[11px] font-bold text-[#EE6C4D] inline-flex items-center gap-1 hover:underline cursor-pointer"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-                          Sync Channels
-                        </button>
+                        <label className="text-[11px] font-bold text-slate-600">
+                          Channel <span className="text-red-500">*</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setManualChOpen(true)}
+                            className="text-[11px] font-bold text-slate-600 hover:text-slate-900 inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" /> Manual
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSyncChannels}
+                            disabled={busy}
+                            className="text-[11px] font-bold text-[#EE6C4D] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
+                            Sync
+                          </button>
+                        </div>
                       </div>
+
                       <select
                         value={selectedChannelId}
                         onChange={(e) => setSelectedChannelId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 outline-none"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
                       >
-                        <option value="">Default / Main Channel</option>
+                        {mvChannels.length === 0 && (
+                          <option value="">No channel yet — click + Manual or Sync</option>
+                        )}
                         {mvChannels.map((ch) => (
                           <option key={ch.id} value={ch.channel_id}>
-                            {ch.name}
+                            {ch.name} ({ch.channel_id})
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Privacy</label>
-                        <select
-                          value={privacy}
-                          onChange={(e) => setPrivacy(e.target.value as '0' | '1' | '2')}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs outline-none"
-                        >
-                          <option value="0">Public</option>
-                          <option value="1">Unlisted</option>
-                          <option value="2">Private</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Category</label>
-                        <select
-                          value={contentMeta}
-                          onChange={(e) => setContentMeta(e.target.value as '2' | '1')}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs outline-none"
-                        >
-                          <option value="2">Gay</option>
-                          <option value="1">Straight</option>
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Visibility (MyVidster)
+                      </label>
+                      <select
+                        value={privacy}
+                        onChange={(e) => setPrivacy(e.target.value as '2' | '0' | '1')}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                      >
+                        <option value="2">Adult Public (Recommended)</option>
+                        <option value="0">Family-Friendly Public</option>
+                        <option value="1">Private (Owner-Only)</option>
+                      </select>
                     </div>
 
                     {mvProgress && (
@@ -676,17 +697,12 @@ export default function MultiActionModal({
               </div>
             ) : (
               <div className="space-y-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    X.com Post Preview
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={xTweetText}
-                    onChange={(e) => setXTweetText(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
-                  />
-                </div>
+                <textarea
+                  rows={5}
+                  value={xTweetText}
+                  onChange={(e) => setXTweetText(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
+                />
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -698,7 +714,7 @@ export default function MultiActionModal({
                   <button
                     type="button"
                     onClick={handlePostToX}
-                    className="flex-1 py-2.5 rounded-xl bg-black hover:opacity-90 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ExternalLink className="w-4 h-4" />
                     Post to X.com
@@ -709,6 +725,64 @@ export default function MultiActionModal({
           </div>
         )}
       </div>
+
+      {/* Manual Channel Modal */}
+      {manualChOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleAddManualChannel}
+            className="bg-white border border-slate-200 rounded-2xl max-w-xs w-full p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h4 className="text-xs font-bold text-slate-900">Add Channel ID Manually</h4>
+              <button
+                type="button"
+                onClick={() => setManualChOpen(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Channel ID Number</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. 4932053"
+                value={manualChId}
+                onChange={(e) => setManualChId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Channel Name</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Main Channel"
+                value={manualChName}
+                onChange={(e) => setManualChName(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setManualChOpen(false)}
+                className="flex-1 py-1.5 rounded-lg bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-1.5 rounded-lg bg-[#EE6C4D] text-xs font-bold text-white cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }
