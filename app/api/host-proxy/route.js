@@ -28,13 +28,19 @@ function formatDuration(raw, isVidara = false) {
   return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
-function extractFileCode(input) {
-  if (!input) return ''
-  const clean = input.trim()
-  const match = clean.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
-  if (match && match[1]) return match[1]
-  const parts = clean.split('?')[0].split('/').filter(Boolean)
-  return parts[parts.length - 1] || ''
+function extractFileCodeCandidates(input) {
+  if (!input) return []
+  const clean = String(input).trim().split('?')[0]
+  const afterPrefix = clean.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/|\/embed\/)([^?#]+)/i)
+  if (afterPrefix?.[1]) {
+    const segs = afterPrefix[1].split('/').map((s) => s.trim()).filter(Boolean)
+    if (segs.length > 0) return Array.from(new Set(segs))
+  }
+  const parts = clean.split('/').filter(Boolean)
+  if (parts.length > 0) {
+    return Array.from(new Set([parts[parts.length - 1], ...parts.slice(-2)]))
+  }
+  return []
 }
 
 async function getActiveDomain(hostType) {
@@ -49,7 +55,61 @@ async function getActiveDomain(hostType) {
   return (data?.domain || DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`).replace(/\/+$/, '')
 }
 
-function normalizeFile(f, hostType, embedDomain) {
+function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, originalInputUrl = '') {
+  const cleanDomain = (embedDomain || DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`).replace(/\/+$/, '')
+
+  if (infoObj && typeof infoObj === 'object') {
+    const iframeSrcMatch =
+      typeof infoObj.embed_code === 'string'
+        ? infoObj.embed_code.match(/src=["']([^"']+)["']/i)?.[1]
+        : ''
+
+    const urlCandidates = [
+      infoObj.embed_url,
+      infoObj.file_embed_url,
+      infoObj.player_url,
+      infoObj.file_link,
+      infoObj.link,
+      infoObj.embed,
+      infoObj.url,
+      iframeSrcMatch,
+    ].filter((u) => typeof u === 'string' && u.trim())
+
+    for (const rawUrl of urlCandidates) {
+      try {
+        const parsed = rawUrl.startsWith('http')
+          ? new URL(rawUrl.trim())
+          : new URL(rawUrl.trim(), cleanDomain)
+        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
+        if (pathname && pathname !== '/' && !pathname.includes('http')) {
+          return `${cleanDomain}${pathname}`
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const slug = String(infoObj.slug || infoObj.file_slug || '').trim()
+    if (slug && code) {
+      return `${cleanDomain}/e/${code}/${slug}`
+    }
+  }
+
+  if (originalInputUrl && originalInputUrl.includes('http')) {
+    try {
+      const parsed = new URL(originalInputUrl.trim())
+      if (parsed.pathname && parsed.pathname !== '/' && !parsed.pathname.includes('http')) {
+        return `${cleanDomain}${parsed.pathname}`
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return code ? `${cleanDomain}/e/${code}` : ''
+}
+
+function normalizeFile(f, hostType, embedDomain, originalInputUrl = '') {
   const isVidara = hostType === 'vidara'
   const code = f.filecode || f.file_code || f.code || ''
   const title = f.video_title || f.title || f.file_title || f.name || 'Untitled'
@@ -71,7 +131,7 @@ function normalizeFile(f, hostType, embedDomain) {
     thumbnail: thumb,
     duration: formatDuration(rawLen, isVidara),
     views,
-    embed_url: code ? `${embedDomain}/e/${code}` : '',
+    embed_url: buildFullEmbedUrl(embedDomain, hostType, code, f, originalInputUrl),
     created,
     fld_id: String(f.fld_id || f.folder_id || '0'),
   }
@@ -237,8 +297,8 @@ export async function POST(request) {
 
     if (action === 'fetch_info') {
       const { urlOrCode, apiId } = body
-      const filecode = extractFileCode(urlOrCode)
-      if (!filecode) {
+      const candidates = extractFileCodeCandidates(urlOrCode)
+      if (candidates.length === 0) {
         return NextResponse.json({ error: 'Invalid URL or filecode' }, { status: 400 })
       }
 
@@ -260,7 +320,6 @@ export async function POST(request) {
         ) {
           guessedHost = 'dood'
         } else {
-          // Check host_domains for custom hosts
           const { data: doms } = await supabase.from('host_domains').select('domain, host_type')
           for (const row of doms || []) {
             try {
@@ -298,25 +357,37 @@ export async function POST(request) {
       const key = apiRow.api_key.trim()
       const embedDomain = await getActiveDomain(hostType)
 
-      const infoUrl =
-        hostType === 'vidara'
-          ? `${baseUrl}/video/info?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`
-          : `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`
+      let rawItem = null
+      let matchedCode = candidates[0]
 
-      const infoRes = await fetch(infoUrl, { cache: 'no-store' }).then((r) => r.json())
-      const rawRes = infoRes?.result
-      const rawItem =
-        infoRes?.data ||
-        (Array.isArray(rawRes) ? rawRes[0] : rawRes?.[filecode] || rawRes)
+      for (const candidateCode of candidates) {
+        const infoUrl =
+          hostType === 'vidara'
+            ? `${baseUrl}/video/info?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(candidateCode)}`
+            : `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(candidateCode)}`
+
+        const infoRes = await fetch(infoUrl, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
+        const rawRes = infoRes?.result
+        const found =
+          infoRes?.data ||
+          (Array.isArray(rawRes) ? rawRes[0] : rawRes?.[candidateCode] || rawRes)
+
+        if (found && Number(infoRes?.status || 200) < 400 && (found.filecode || found.file_code || found.title || found.file_title || found.video_title)) {
+          rawItem = found
+          matchedCode = candidateCode
+          break
+        }
+      }
 
       if (!rawItem) {
         return NextResponse.json({ error: 'Video not found on host.' }, { status: 404 })
       }
 
       const normalized = normalizeFile(
-        { ...rawItem, filecode: rawItem.filecode || rawItem.file_code || filecode },
+        { ...rawItem, filecode: rawItem.filecode || rawItem.file_code || matchedCode },
         hostType,
-        embedDomain
+        embedDomain,
+        urlOrCode
       )
 
       return NextResponse.json({ success: true, data: normalized })

@@ -377,29 +377,54 @@ async function getActiveDomain(hostType) {
   return ''
 }
 
-function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
+function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null) {
   const pureCode = cleanFilecode(filecode)
   const fallbackDom = DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`
   const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
 
-  if (infoObj) {
-    const rawHostUrl = infoObj.embed_url || infoObj.player_url || infoObj.link || ''
-    if (rawHostUrl) {
+  for (const obj of [infoObj, uploadRes]) {
+    if (!obj || typeof obj !== 'object') continue
+    const iframeSrcMatch =
+      typeof obj.embed_code === 'string'
+        ? obj.embed_code.match(/src=["']([^"']+)["']/i)?.[1]
+        : ''
+
+    const candidates = [
+      obj.embed_url,
+      obj.file_embed_url,
+      obj.player_url,
+      obj.file_link,
+      obj.link,
+      obj.embed,
+      obj.url,
+      iframeSrcMatch,
+    ].filter((u) => typeof u === 'string' && u.trim())
+
+    for (const rawHostUrl of candidates) {
       try {
-        const parsed = new URL(rawHostUrl)
+        const parsed = rawHostUrl.startsWith('http')
+          ? new URL(rawHostUrl.trim())
+          : new URL(rawHostUrl.trim(), cleanDomain)
+        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
         if (
-          parsed.pathname &&
+          pathname &&
           pureCode &&
-          parsed.pathname.includes(pureCode) &&
-          !parsed.pathname.includes('http')
+          pathname.includes(pureCode) &&
+          !pathname.includes('http')
         ) {
-          return `${cleanDomain}${parsed.pathname}`
+          return `${cleanDomain}${pathname}`
         }
       } catch {
-        // fallback below
+        // fallback
       }
     }
+
+    const slug = String(obj.slug || obj.file_slug || '').trim()
+    if (slug && pureCode) {
+      return `${cleanDomain}/e/${pureCode}/${slug}`
+    }
   }
+
   return `${cleanDomain}/e/${pureCode}`
 }
 
@@ -600,11 +625,10 @@ export async function GET(request) {
         renamed,
         thumbnail: infoItem?.file_splash_image || infoItem?.file_single_img || '',
         duration: formatDuration(infoItem?.file_length || infoItem?.length, false),
-        embedUrl: buildEmbedUrl(embedDomain, hostType, filecode, infoItem),
+        embedUrl: buildEmbedUrl(embedDomain, hostType, filecode, infoItem, remItem),
       })
     }
 
-    // VOE Polling (handles queue:ID before file_code is assigned, plus /file/info once assigned)
     if (hostType === 'voe') {
       let resolvedFilecode = rawCode.startsWith('queue:') ? '' : cleanFilecode(rawCode)
       let queueProgress = 0
@@ -796,7 +820,7 @@ export async function POST(request) {
             { cache: 'no-store' }
           ).catch(() => {})
         }
-        embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
+        embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, null, uploadRes)
       }
     } else if (hostType === 'byse') {
       const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
@@ -804,7 +828,14 @@ export async function POST(request) {
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
-      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
+      if (filecode) {
+        const infoRes = await fetch(
+          `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+          { cache: 'no-store' }
+        ).then((r) => r.json()).catch(() => null)
+        const infoItem = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
+        embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoItem, uploadRes)
+      }
     } else if (hostType === 'voe') {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
@@ -813,7 +844,7 @@ export async function POST(request) {
       const realCode = extractReturnedFilecode(uploadRes, true)
       if (realCode) {
         filecode = realCode
-        embedUrl = buildEmbedUrl(embedDomain, hostType, realCode)
+        embedUrl = buildEmbedUrl(embedDomain, hostType, realCode, null, uploadRes)
         if (finalTitle && finalTitle !== 'Remote Video') {
           await fetch(
             `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(realCode)}&title=${encodeURIComponent(finalTitle)}`,
@@ -832,14 +863,14 @@ export async function POST(request) {
       }${finalTitle && finalTitle !== 'Remote Video' ? `&new_title=${encodeURIComponent(finalTitle)}` : ''}`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
-      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
+      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, null, uploadRes)
     } else {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
-      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
+      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, null, uploadRes)
     }
 
     if (!filecode) {
