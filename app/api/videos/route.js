@@ -85,11 +85,112 @@ function normalizeTagsString(raw) {
   return unique.join(', ')
 }
 
+function collectImages(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 3) return []
+  const urls = []
+  const singleKeys = [
+    'player_img',
+    'thumbnail',
+    'splash_img',
+    'splash_image',
+    'splash',
+    'single_img',
+    'thumb_img',
+    'thumb',
+    'poster',
+    'poster_img',
+    'preview_img',
+    'image',
+    'file_splash_image',
+    'file_single_img',
+    'screen',
+  ]
+  for (const k of singleKeys) {
+    if (typeof obj[k] === 'string' && obj[k].startsWith('http')) {
+      urls.push(obj[k].trim())
+    }
+  }
+  for (const val of Object.values(obj)) {
+    if (
+      typeof val === 'string' &&
+      val.startsWith('http') &&
+      /\.(jpg|jpeg|png|webp)(\?|$)/i.test(val)
+    ) {
+      urls.push(val.trim())
+    } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+      urls.push(...collectImages(val, depth + 1))
+    }
+  }
+  return Array.from(new Set(urls))
+}
+
+function extractImageFromHtml(html) {
+  if (!html) return ''
+  const patterns = [
+    /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["'](https?:\/\/[^"']+)["']/i,
+    /<meta[^>]+content=["'](https?:\/\/[^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i,
+    /VOEPlayer\.poster\s*=\s*["'](https?:\/\/[^"']+)["']/i,
+    /<video[^>]+poster=["'](https?:\/\/[^"']+)["']/i,
+    /["'](?:poster|splash|splash_img|splash_image|single_img|thumbnail|image)["']\s*:\s*["'](https?:\\?\/\\?\/[^"']+)["']/i,
+    /(https?:\/\/[^\s"'<>\\]+\.(?:jpg|jpeg|webp)(?:\?[^\s"'<>\\]*)?)/i,
+  ]
+  for (const rx of patterns) {
+    const m = html.match(rx)
+    if (m?.[1]) {
+      const cleaned = m[1].replace(/\\\//g, '/').replace(/&amp;/g, '&').trim()
+      if (
+        cleaned.startsWith('http') &&
+        !cleaned.includes('favicon') &&
+        !cleaned.includes('logo')
+      ) {
+        return cleaned
+      }
+    }
+  }
+  return ''
+}
+
+async function fetchHtmlFollowingJsRedirect(startUrl) {
+  let currentUrl = startUrl
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  }
+
+  for (let hop = 0; hop < 3; hop++) {
+    const html = await fetch(currentUrl, {
+      headers,
+      signal: AbortSignal.timeout(3500),
+      cache: 'no-store',
+    })
+      .then((r) => r.text())
+      .catch(() => '')
+
+    if (!html) return ''
+
+    if (extractImageFromHtml(html)) return html
+
+    const jsRedirect =
+      html.match(/window\.location(?:\.href)?\s*=\s*['"](https?:\/\/[^'"]+)['"]/i) ||
+      html.match(/window\.location\.replace\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i) ||
+      html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+url=(https?:\/\/[^"'>\s]+)/i)
+
+    if (jsRedirect?.[1] && jsRedirect[1] !== currentUrl) {
+      currentUrl = jsRedirect[1]
+      continue
+    }
+
+    return html
+  }
+  return ''
+}
+
 async function fetchLiveHostMeta(url, hostType, apiRow) {
   const filecode = extractFileCode(url)
   if (!filecode) return null
 
-  const cacheKey = `v4:${hostType}:${filecode}`
+  const cacheKey = `v5:${hostType}:${filecode}`
   const cached = thumbCache.get(cacheKey)
   if (
     cached &&
@@ -112,11 +213,13 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
         ).then((r) => r.json()).catch(() => null)
 
         const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
+        const found = collectImages(info)
         thumbnail =
           info?.player_img ||
           info?.thumbnail ||
           info?.splash_img ||
           info?.single_img ||
+          found[0] ||
           ''
         duration = formatDuration(
           info?.video_length || info?.length || info?.duration || info?.file_length,
@@ -165,8 +268,9 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
       if (apiRow?.api_key) {
         const base = (apiRow.base_url || DEFAULT_API_BASES[hostType] || '').replace(/\/+$/, '')
         if (base) {
+          const extraParam = hostType === 'voe' ? '&details=1' : ''
           const res = await fetch(
-            `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+            `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}${extraParam}`,
             { signal: AbortSignal.timeout(4500), cache: 'no-store' }
           ).then((r) => r.json()).catch(() => null)
 
@@ -180,41 +284,40 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
             false
           )
 
-          // Exclude Byse from thumbnail extraction
           if (hostType !== 'byse') {
+            const found = collectImages(info)
             thumbnail =
               info?.file_single_img ||
               info?.file_splash_image ||
               info?.single_img ||
               info?.splash_img ||
+              info?.splash_image ||
               info?.player_img ||
               info?.thumbnail ||
+              found[0] ||
               ''
           }
         }
       }
 
       if (!thumbnail && hostType !== 'byse') {
-        try {
-          const html = await fetch(url, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-            },
-            signal: AbortSignal.timeout(3500),
-            cache: 'no-store',
-          }).then((r) => r.text())
-
-          const ogMatch =
-            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-            html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ||
-            html.match(/poster=["'](https?:\/\/[^"']+)["']/i)
-
-          if (ogMatch?.[1] && ogMatch[1].startsWith('http')) {
-            thumbnail = ogMatch[1].trim()
+        const pagesToTry = [url]
+        if (hostType === 'voe') {
+          try {
+            const origin = new URL(url).origin
+            pagesToTry.push(`${origin}/${filecode}`, `https://voe.sx/${filecode}`)
+          } catch {
+            pagesToTry.push(`https://voe.sx/${filecode}`)
           }
-        } catch {
-          // ignore
+        }
+
+        for (const pageUrl of Array.from(new Set(pagesToTry))) {
+          const html = await fetchHtmlFollowingJsRedirect(pageUrl)
+          const img = extractImageFromHtml(html)
+          if (img) {
+            thumbnail = img
+            break
+          }
         }
       }
     }
