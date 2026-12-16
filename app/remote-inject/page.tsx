@@ -311,6 +311,7 @@ export default function RemoteInjectPage() {
                 item.jobId === job.jobId
                   ? {
                       ...item,
+                      filecode: data.filecode || item.filecode,
                       progress: data.progress ?? item.progress,
                       hostStatusText: data.status || item.hostStatusText,
                       renamed: item.renamed || Boolean(data.renamed),

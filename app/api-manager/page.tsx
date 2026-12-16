@@ -36,10 +36,12 @@ interface HostDomainItem {
   created_at: string
 }
 
-const HOST_PRESETS: Record<string, { name: string; baseUrl: string }> = {
-  vidara: { name: 'Vidara', baseUrl: 'https://api.vidara.so/v1' },
-  byse: { name: 'Byse', baseUrl: 'https://api.byse.sx' },
-  lulu: { name: 'LuluStream', baseUrl: 'https://api.lulustream.com/api' },
+const HOST_PRESETS: Record<string, { name: string; baseUrl: string; defaultDomain?: string }> = {
+  vidara: { name: 'Vidara', baseUrl: 'https://api.vidara.so/v1', defaultDomain: 'https://vidara.so' },
+  byse: { name: 'Byse', baseUrl: 'https://api.byse.sx', defaultDomain: 'https://byse.sx' },
+  lulu: { name: 'LuluStream', baseUrl: 'https://api.lulustream.com/api', defaultDomain: 'https://lulustream.com' },
+  voe: { name: 'VOE', baseUrl: 'https://voe.sx/api', defaultDomain: 'https://voe.sx' },
+  dood: { name: 'DoodStream', baseUrl: 'https://doodapi.co/api', defaultDomain: 'https://dood.to' },
   myvidster: { name: 'MyVidster', baseUrl: 'https://www.myvidster.com/api/v1.php' },
 }
 
@@ -56,6 +58,7 @@ export default function ApiManagerPage() {
 
   // Add API Form
   const [hostType, setHostType] = useState('vidara')
+  const [customHostType, setCustomHostType] = useState('')
   const [label, setLabel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(HOST_PRESETS.vidara.baseUrl)
@@ -63,6 +66,7 @@ export default function ApiManagerPage() {
 
   // Add Domain Form
   const [domainHostType, setDomainHostType] = useState('vidara')
+  const [customDomainHostType, setCustomDomainHostType] = useState('')
   const [domainInput, setDomainInput] = useState('')
 
   // UI helpers
@@ -96,12 +100,26 @@ export default function ApiManagerPage() {
 
   const handleHostTypeChange = (type: string) => {
     setHostType(type)
-    setBaseUrl(HOST_PRESETS[type]?.baseUrl || '')
+    if (type === 'custom') {
+      setBaseUrl('')
+    } else {
+      setBaseUrl(HOST_PRESETS[type]?.baseUrl || '')
+    }
   }
 
   const handleAddApi = async (e: React.FormEvent) => {
     e.preventDefault()
+    const resolvedHostType =
+      hostType === 'custom'
+        ? customHostType.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
+        : hostType
+
+    if (!resolvedHostType) {
+      setErrorMsg('Please enter a custom host slug (e.g. filemoon, streamtape).')
+      return
+    }
     if (!label.trim() || !apiKey.trim()) return
+
     setSaving(true)
     setErrorMsg(null)
 
@@ -111,10 +129,10 @@ export default function ApiManagerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           label,
-          host_type: hostType,
+          host_type: resolvedHostType,
           api_key: apiKey,
           base_url: baseUrl,
-          client_id: hostType === 'myvidster' ? clientId : '',
+          client_id: resolvedHostType === 'myvidster' ? clientId : '',
         }),
       })
       const data = await res.json()
@@ -123,6 +141,7 @@ export default function ApiManagerPage() {
       setLabel('')
       setApiKey('')
       setClientId('')
+      setCustomHostType('')
       await loadAll()
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save')
@@ -147,7 +166,17 @@ export default function ApiManagerPage() {
 
   const handleAddDomain = async (e: React.FormEvent) => {
     e.preventDefault()
+    const resolvedDomainHostType =
+      domainHostType === 'custom'
+        ? customDomainHostType.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
+        : domainHostType
+
+    if (!resolvedDomainHostType) {
+      setErrorMsg('Please enter a custom host slug for this domain.')
+      return
+    }
     if (!domainInput.trim()) return
+
     setSaving(true)
     setErrorMsg(null)
 
@@ -157,7 +186,7 @@ export default function ApiManagerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           domain: domainInput,
-          host_type: domainHostType,
+          host_type: resolvedDomainHostType,
           is_active: true,
         }),
       })
@@ -165,6 +194,7 @@ export default function ApiManagerPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to add domain')
 
       setDomainInput('')
+      setCustomDomainHostType('')
       await loadAll()
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save domain')
@@ -199,6 +229,14 @@ export default function ApiManagerPage() {
     setTimeout(() => setCopiedId(null), 1500)
   }
 
+  const customSavedHostTypes = Array.from(
+    new Set(
+      apis
+        .map((a) => a.host_type.toLowerCase())
+        .filter((t) => !HOST_PRESETS[t] && t !== 'myvidster')
+    )
+  )
+
   const filteredApis = apis.filter(
     (a) =>
       !searchQuery ||
@@ -231,7 +269,7 @@ export default function ApiManagerPage() {
               API Credentials & Embed Domains
             </h1>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Manage your Vidara, Byse, LuluStream, and MyVidster keys
+              Manage Vidara, Byse, LuluStream, VOE, DoodStream, Custom Hosts & MyVidster
             </p>
           </div>
         </div>
@@ -294,7 +332,10 @@ export default function ApiManagerPage() {
                     <option value="vidara">Vidara (api.vidara.so)</option>
                     <option value="byse">Byse (api.byse.sx)</option>
                     <option value="lulu">LuluStream (api.lulustream.com)</option>
+                    <option value="voe">VOE (voe.sx/api)</option>
+                    <option value="dood">DoodStream (doodapi.co/api)</option>
                     <option value="myvidster">MyVidster (Auto-Bookmark)</option>
+                    <option value="custom">+ Add Custom Host</option>
                   </select>
                 </div>
 
@@ -307,11 +348,27 @@ export default function ApiManagerPage() {
                     required
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
-                    placeholder="e.g. Vidara Main / Byse #1"
+                    placeholder="e.g. VOE 01 / DOOD 01 / Vidara 01"
                     className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
                   />
                 </div>
               </div>
+
+              {hostType === 'custom' && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    Custom Host Key / Slug (lowercase, no spaces)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={customHostType}
+                    onChange={(e) => setCustomHostType(e.target.value)}
+                    placeholder="e.g. filemoon, streamtape, mixdrop"
+                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -352,6 +409,7 @@ export default function ApiManagerPage() {
                       required
                       value={baseUrl}
                       onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="https://voe.sx/api or custom host /api"
                       className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
                     />
                   </div>
@@ -484,8 +542,9 @@ export default function ApiManagerPage() {
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                 Used when generating embed links (e.g.{' '}
-                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://vidara.so</code> or{' '}
-                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://byse.sx</code>) during import.
+                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://vidara.so</code>,{' '}
+                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://voe.sx</code>,{' '}
+                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://dood.to</code>).
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -497,6 +556,14 @@ export default function ApiManagerPage() {
                   <option value="vidara">Vidara</option>
                   <option value="byse">Byse</option>
                   <option value="lulu">LuluStream</option>
+                  <option value="voe">VOE</option>
+                  <option value="dood">DoodStream</option>
+                  {customSavedHostTypes.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch.toUpperCase()}
+                    </option>
+                  ))}
+                  <option value="custom">+ Custom Host</option>
                 </select>
 
                 <input
@@ -504,10 +571,23 @@ export default function ApiManagerPage() {
                   required
                   value={domainInput}
                   onChange={(e) => setDomainInput(e.target.value)}
-                  placeholder="https://vidara.so"
+                  placeholder={HOST_PRESETS[domainHostType]?.defaultDomain || 'https://...'}
                   className="sm:col-span-2 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
                 />
               </div>
+
+              {domainHostType === 'custom' && (
+                <div>
+                  <input
+                    type="text"
+                    required
+                    value={customDomainHostType}
+                    onChange={(e) => setCustomDomainHostType(e.target.value)}
+                    placeholder="Custom Host Key / Slug (e.g. filemoon)"
+                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -522,7 +602,7 @@ export default function ApiManagerPage() {
             {/* Saved Domains List */}
             {filteredDomains.length === 0 ? (
               <div className="text-center py-12 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl text-xs text-slate-400 dark:text-zinc-500">
-                No custom embed domains added yet (defaults: https://vidara.so, https://byse.sx).
+                No custom embed domains added yet (defaults: vidara.so, byse.sx, lulustream.com, voe.sx, dood.to).
               </div>
             ) : (
               <div className="space-y-2">

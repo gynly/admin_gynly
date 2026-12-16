@@ -7,6 +7,8 @@ const DEFAULT_BASE_URLS = {
   vidara: 'https://api.vidara.so/v1',
   byse: 'https://api.byse.sx',
   lulu: 'https://api.lulustream.com/api',
+  voe: 'https://voe.sx/api',
+  dood: 'https://doodapi.co/api',
   myvidster: 'https://www.myvidster.com/api/v1.php',
 }
 
@@ -35,6 +37,9 @@ export async function POST(request) {
     
     if (!label || !apiKey) {
       return NextResponse.json({ error: 'Label and API Key / Token are required.' }, { status: 400 })
+    }
+    if (!baseUrl) {
+      return NextResponse.json({ error: 'Base API URL is required.' }, { status: 400 })
     }
     
     const { data, error } = await supabase

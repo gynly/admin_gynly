@@ -7,6 +7,8 @@ const DEFAULT_DOMAINS = {
   vidara: 'https://vidara.so',
   byse: 'https://byse.sx',
   lulu: 'https://lulustream.com',
+  voe: 'https://voe.sx',
+  dood: 'https://dood.to',
 }
 
 function formatDuration(raw, isVidara = false) {
@@ -44,7 +46,7 @@ async function getActiveDomain(hostType) {
     .limit(1)
     .maybeSingle()
 
-  return (data?.domain || DEFAULT_DOMAINS[hostType] || 'https://vidara.so').replace(/\/+$/, '')
+  return (data?.domain || DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`).replace(/\/+$/, '')
 }
 
 function normalizeFile(f, hostType, embedDomain) {
@@ -173,7 +175,6 @@ export async function GET(request) {
     const currentList = parseFoldersArray(foldersRes, fldId)
     const rootList = rootFoldersRes ? parseFoldersArray(rootFoldersRes, '0') : currentList
 
-    // Determine whether host returned a flat/root list vs true child folders for fldId
     const returnedSelfOrRoot =
       fldId !== '0' &&
       (currentList.some((fl) => fl.fld_id === String(fldId)) ||
@@ -186,7 +187,6 @@ export async function GET(request) {
         ? currentList.filter((fl) => fl.parent_id === String(fldId) && fl.fld_id !== String(fldId))
         : currentList.filter((fl) => fl.fld_id !== String(fldId))
 
-    // Merge root + current child folders for full tree navigation
     const treeMap = new Map()
     for (const fl of rootList) treeMap.set(fl.fld_id, fl)
     for (const fl of folders) treeMap.set(fl.fld_id, fl)
@@ -201,7 +201,6 @@ export async function GET(request) {
       (Array.isArray(filesRes?.data) ? filesRes.data : []) ||
       []
 
-    // Guard against host APIs that ignore fld_id and return all files
     if (fldId !== '0' && Array.isArray(rawFiles) && rawFiles.length > 0) {
       const hasFolderMeta = rawFiles.some(
         (f) => f.fld_id !== undefined || f.folder_id !== undefined
@@ -252,6 +251,29 @@ export async function POST(request) {
         let guessedHost = 'vidara'
         if (lower.includes('byse')) guessedHost = 'byse'
         else if (lower.includes('lulu')) guessedHost = 'lulu'
+        else if (lower.includes('voe')) guessedHost = 'voe'
+        else if (
+          lower.includes('dood') ||
+          lower.includes('ds2play') ||
+          lower.includes('d000d') ||
+          lower.includes('do7go')
+        ) {
+          guessedHost = 'dood'
+        } else {
+          // Check host_domains for custom hosts
+          const { data: doms } = await supabase.from('host_domains').select('domain, host_type')
+          for (const row of doms || []) {
+            try {
+              const h = new URL(row.domain).hostname.toLowerCase()
+              if (lower.includes(h)) {
+                guessedHost = row.host_type.toLowerCase()
+                break
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
 
         const { data } = await supabase
           .from('host_apis')
@@ -282,9 +304,10 @@ export async function POST(request) {
           : `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`
 
       const infoRes = await fetch(infoUrl, { cache: 'no-store' }).then((r) => r.json())
+      const rawRes = infoRes?.result
       const rawItem =
         infoRes?.data ||
-        (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
+        (Array.isArray(rawRes) ? rawRes[0] : rawRes?.[filecode] || rawRes)
 
       if (!rawItem) {
         return NextResponse.json({ error: 'Video not found on host.' }, { status: 404 })
@@ -355,8 +378,8 @@ export async function POST(request) {
               `${baseUrl}/folder/edit?api_key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
             ]
           : [
-              `${baseUrl}/folder/edit?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
               `${baseUrl}/folder/rename?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
+              `${baseUrl}/folder/edit?key=${encodeURIComponent(key)}&fld_id=${encodeURIComponent(fldId)}&name=${encodeURIComponent(name)}`,
             ]
 
       const { ok, res } = await callFirstWorkingEndpoint(endpoints)
@@ -402,12 +425,22 @@ export async function POST(request) {
         return NextResponse.json({ error: 'Missing filecode or title' }, { status: 400 })
       }
 
-      const endpoint =
+      const endpoints =
         hostType === 'vidara'
-          ? `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`
-          : `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`
+          ? [
+              `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+            ]
+          : hostType === 'voe' || hostType === 'dood'
+          ? [
+              `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+              `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+            ]
+          : [
+              `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
+              `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+            ]
 
-      const res = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      const { res } = await callFirstWorkingEndpoint(endpoints)
       return NextResponse.json({ success: true, result: res })
     }
 
@@ -417,12 +450,22 @@ export async function POST(request) {
         return NextResponse.json({ error: 'Missing filecode or fldId' }, { status: 400 })
       }
 
-      const endpoint =
+      const endpoints =
         hostType === 'vidara'
-          ? `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`
-          : `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`
+          ? [
+              `${baseUrl}/video/move?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+            ]
+          : hostType === 'voe'
+          ? [
+              `${baseUrl}/file/set_folder?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+              `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+            ]
+          : [
+              `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+              `${baseUrl}/file/set_folder?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+            ]
 
-      const res = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      const { res } = await callFirstWorkingEndpoint(endpoints)
       return NextResponse.json({ success: true, result: res })
     }
 
@@ -432,12 +475,22 @@ export async function POST(request) {
         return NextResponse.json({ error: 'Missing filecode' }, { status: 400 })
       }
 
-      const endpoint =
+      const endpoints =
         hostType === 'vidara'
-          ? `${baseUrl}/video/delete?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`
-          : `${baseUrl}/file/delete?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`
+          ? [
+              `${baseUrl}/video/delete?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`,
+            ]
+          : hostType === 'voe'
+          ? [
+              `${baseUrl}/file/delete?key=${encodeURIComponent(key)}&del_code=${encodeURIComponent(filecode)}`,
+              `${baseUrl}/file/delete?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+            ]
+          : [
+              `${baseUrl}/file/delete?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+              `${baseUrl}/file/delete?key=${encodeURIComponent(key)}&del_code=${encodeURIComponent(filecode)}`,
+            ]
 
-      const res = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      const { res } = await callFirstWorkingEndpoint(endpoints)
       return NextResponse.json({ success: true, result: res })
     }
 

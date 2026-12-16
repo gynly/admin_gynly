@@ -3,6 +3,14 @@ import { supabase } from '../../../utils/supabase'
 
 export const dynamic = 'force-dynamic'
 
+const DEFAULT_DOMAINS = {
+  vidara: 'https://vidara.so',
+  byse: 'https://byse.sx',
+  lulu: 'https://lulustream.com',
+  voe: 'https://voe.sx',
+  dood: 'https://dood.to',
+}
+
 function isSafePublicUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl)
@@ -62,7 +70,7 @@ function formatDuration(raw, isVidara = false) {
   return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
-function extractReturnedFilecode(res) {
+function extractReturnedFilecode(res, excludeNumericId = false) {
   if (!res) return ''
   if (typeof res.result === 'string' && res.result.length >= 5) {
     return cleanFilecode(res.result)
@@ -80,7 +88,13 @@ function extractReturnedFilecode(res) {
 
   for (const obj of candidates) {
     if (!obj || typeof obj !== 'object') continue
-    const rawVal = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.id || obj.link
+    const rawVal =
+      obj.filecode ||
+      obj.file_code ||
+      obj.code ||
+      obj.video_code ||
+      obj.link ||
+      (excludeNumericId ? '' : obj.id)
     const cleaned = cleanFilecode(rawVal)
     if (cleaned && cleaned.length >= 5) {
       return cleaned
@@ -365,12 +379,7 @@ async function getActiveDomain(hostType) {
 
 function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null) {
   const pureCode = cleanFilecode(filecode)
-  const fallbackDom =
-    hostType === 'vidara'
-      ? 'https://vidara.so'
-      : hostType === 'byse'
-      ? 'https://byse.sx'
-      : 'https://lulustream.com'
+  const fallbackDom = DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`
   const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
 
   if (infoObj) {
@@ -399,13 +408,12 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
     const apiId = searchParams.get('apiId')
-    const rawCode = searchParams.get('filecode')
-    const filecode = cleanFilecode(rawCode)
+    const rawCode = searchParams.get('filecode') || ''
     const title = searchParams.get('title') || ''
     const fldId = searchParams.get('fldId') || '0'
     const needsRename = searchParams.get('needsRename') === '1'
 
-    if (!apiId || !filecode) {
+    if (!apiId || !rawCode) {
       return NextResponse.json({ error: 'Missing apiId or filecode' }, { status: 400 })
     }
 
@@ -425,6 +433,7 @@ export async function GET(request) {
     const embedDomain = await getActiveDomain(hostType)
 
     if (hostType === 'vidara') {
+      const filecode = cleanFilecode(rawCode)
       const [statusRes, infoRes] = await Promise.all([
         fetch(`${baseUrl}/video/status?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
           .then((r) => r.json())
@@ -499,8 +508,6 @@ export async function GET(request) {
         }
       }
 
-      const embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoObj)
-
       return NextResponse.json({
         success: true,
         progress: ready ? 100 : progress,
@@ -509,11 +516,12 @@ export async function GET(request) {
         renamed,
         thumbnail: cleanThumb,
         duration: cleanDur,
-        embedUrl,
+        embedUrl: buildEmbedUrl(embedDomain, hostType, filecode, infoObj),
       })
     }
 
     if (hostType === 'byse') {
+      const filecode = cleanFilecode(rawCode)
       const [remRes, encRes, infoRes] = await Promise.all([
         fetch(`${baseUrl}/remote/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
           .then((r) => r.json())
@@ -573,9 +581,7 @@ export async function GET(request) {
             `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
             { cache: 'no-store' }
           ).then((r) => r.json()).catch(() => null)
-          if (renRes?.status === 200 || renRes?.msg === 'OK') {
-            renamed = true
-          }
+          if (renRes?.status === 200 || renRes?.msg === 'OK') renamed = true
         }
 
         if (fldId && fldId !== '0') {
@@ -586,40 +592,153 @@ export async function GET(request) {
         }
       }
 
-      const embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, infoItem)
-      const byseThumb = infoItem?.file_splash_image || infoItem?.file_single_img || ''
-      const byseDur = formatDuration(infoItem?.file_length || infoItem?.length, false)
-
       return NextResponse.json({
         success: true,
         progress: ready ? 100 : progress,
         status: statusText,
         ready,
         renamed,
-        thumbnail: byseThumb,
-        duration: byseDur,
-        embedUrl,
+        thumbnail: infoItem?.file_splash_image || infoItem?.file_single_img || '',
+        duration: formatDuration(infoItem?.file_length || infoItem?.length, false),
+        embedUrl: buildEmbedUrl(embedDomain, hostType, filecode, infoItem),
       })
     }
 
-    // LuluStream
-    const encRes = await fetch(
-      `${baseUrl}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
-      { cache: 'no-store' }
-    ).then((r) => r.json()).catch(() => null)
+    // VOE Polling (handles queue:ID before file_code is assigned, plus /file/info once assigned)
+    if (hostType === 'voe') {
+      let resolvedFilecode = rawCode.startsWith('queue:') ? '' : cleanFilecode(rawCode)
+      let queueProgress = 0
+      let queueStatus = 'queued'
 
+      if (rawCode.startsWith('queue:')) {
+        const queueId = rawCode.replace('queue:', '').trim()
+        const listRes = await fetch(
+          `${baseUrl}/upload/url/list?key=${encodeURIComponent(key)}&id=${encodeURIComponent(queueId)}`,
+          { cache: 'no-store' }
+        ).then((r) => r.json()).catch(() => null)
+
+        const listRows =
+          listRes?.list?.data ||
+          listRes?.result?.data ||
+          (Array.isArray(listRes?.result) ? listRes.result : []) ||
+          (Array.isArray(listRes?.list) ? listRes.list : []) ||
+          []
+
+        const item = listRows.find((r) => String(r?.id) === queueId) || listRows[0]
+        if (item) {
+          queueProgress = Number(item.percent || 0)
+          const stNum = Number(item.status || 0)
+          queueStatus =
+            stNum === 3
+              ? 'ready'
+              : stNum === 4
+              ? 'error'
+              : stNum === 2
+              ? 'downloading'
+              : item.status_note || 'queued'
+          if (item.file_code) resolvedFilecode = cleanFilecode(item.file_code)
+        }
+      }
+
+      if (!resolvedFilecode) {
+        return NextResponse.json({
+          success: true,
+          progress: queueProgress,
+          status: queueStatus,
+          ready: false,
+          renamed: false,
+        })
+      }
+
+      const infoRes = await fetch(
+        `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedFilecode)}`,
+        { cache: 'no-store' }
+      ).then((r) => r.json()).catch(() => null)
+
+      const rawRes = infoRes?.result
+      const infoItem = Array.isArray(rawRes)
+        ? rawRes[0]
+        : rawRes?.[resolvedFilecode] || rawRes
+
+      const hasInfo = Boolean(infoItem && (infoItem.file_code || infoItem.title || Number(infoItem.length || 0) > 0))
+      const ready = Boolean(hasInfo && (Number(infoItem?.length || 0) > 0 || queueStatus === 'ready'))
+
+      let renamed = false
+      if (needsRename && title && title !== 'Remote Video' && hasInfo) {
+        const renRes = await fetch(
+          `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedFilecode)}&title=${encodeURIComponent(title)}`,
+          { cache: 'no-store' }
+        ).then((r) => r.json()).catch(() => null)
+        if (renRes?.status === 200 || renRes?.msg === 'OK') renamed = true
+
+        if (fldId && fldId !== '0') {
+          await fetch(
+            `${baseUrl}/file/set_folder?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedFilecode)}&fld_id=${encodeURIComponent(fldId)}`,
+            { cache: 'no-store' }
+          ).catch(() => {})
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        filecode: resolvedFilecode,
+        progress: ready ? 100 : Math.max(queueProgress, hasInfo ? 90 : 15),
+        status: ready ? 'ready' : queueStatus,
+        ready,
+        renamed,
+        thumbnail: infoItem?.single_img || infoItem?.splash_img || '',
+        duration: formatDuration(infoItem?.length || infoItem?.file_length, false),
+        embedUrl: buildEmbedUrl(embedDomain, hostType, resolvedFilecode, infoItem),
+      })
+    }
+
+    // DoodStream, LuluStream & Custom XFS Hosts
+    const filecode = cleanFilecode(rawCode)
+    const [infoRes, encRes] = await Promise.all([
+      fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch(`${baseUrl}/${hostType === 'dood' ? 'urlupload/status' : 'file/encodings'}?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .catch(() => null),
+    ])
+
+    const infoItem = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
     const encItem = Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result
-    const progress = Number(encItem?.progress || 0)
-    const statusText = encItem?.status || 'processing'
-    const ready = progress >= 100 || String(statusText).toLowerCase() === 'completed'
+    const hasLength = Number(infoItem?.length || infoItem?.file_length || 0) > 0
+    const progress = Number(encItem?.progress || (hasLength ? 100 : 0))
+    const statusText = encItem?.status || (hasLength ? 'ready' : 'processing')
+    const ready =
+      hasLength ||
+      Number(infoItem?.canplay || 0) === 1 ||
+      progress >= 100 ||
+      ['completed', 'finished', 'ready'].includes(String(statusText).toLowerCase())
+
+    let renamed = false
+    if (needsRename && title && title !== 'Remote Video' && ready) {
+      const renRes = await fetch(
+        `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+        { cache: 'no-store' }
+      ).then((r) => r.json()).catch(() => null)
+      if (renRes?.status === 200 || renRes?.msg === 'OK') renamed = true
+
+      if (fldId && fldId !== '0') {
+        await fetch(
+          `${baseUrl}/file/move?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&fld_id=${encodeURIComponent(fldId)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
+    }
 
     return NextResponse.json({
       success: true,
       progress: ready ? 100 : progress,
       status: statusText,
       ready,
-      renamed: false,
-      embedUrl: buildEmbedUrl(embedDomain, hostType, filecode),
+      renamed,
+      thumbnail: infoItem?.single_img || infoItem?.splash_img || '',
+      duration: formatDuration(infoItem?.length || infoItem?.file_length, false),
+      embedUrl: buildEmbedUrl(embedDomain, hostType, filecode, infoItem),
     })
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -657,6 +776,7 @@ export async function POST(request) {
 
     let uploadRes = null
     let filecode = ''
+    let embedUrl = ''
 
     if (hostType === 'vidara') {
       const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}`
@@ -676,6 +796,7 @@ export async function POST(request) {
             { cache: 'no-store' }
           ).catch(() => {})
         }
+        embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
       }
     } else if (hostType === 'byse') {
       const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
@@ -683,12 +804,42 @@ export async function POST(request) {
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
+      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
+    } else if (hostType === 'voe') {
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+      }`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      const realCode = extractReturnedFilecode(uploadRes, true)
+      if (realCode) {
+        filecode = realCode
+        embedUrl = buildEmbedUrl(embedDomain, hostType, realCode)
+        if (finalTitle && finalTitle !== 'Remote Video') {
+          await fetch(
+            `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(realCode)}&title=${encodeURIComponent(finalTitle)}`,
+            { cache: 'no-store' }
+          ).catch(() => {})
+        }
+      } else {
+        const queueId = uploadRes?.result?.id || uploadRes?.id
+        if (queueId) {
+          filecode = `queue:${queueId}`
+        }
+      }
+    } else if (hostType === 'dood') {
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
+        fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
+      }${finalTitle && finalTitle !== 'Remote Video' ? `&new_title=${encodeURIComponent(finalTitle)}` : ''}`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      filecode = extractReturnedFilecode(uploadRes)
+      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
     } else {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       filecode = extractReturnedFilecode(uploadRes)
+      if (filecode) embedUrl = buildEmbedUrl(embedDomain, hostType, filecode)
     }
 
     if (!filecode) {
@@ -709,7 +860,7 @@ export async function POST(request) {
       hostType,
       hostLabel: apiRow.label,
       filecode,
-      embedUrl: buildEmbedUrl(embedDomain, hostType, filecode),
+      embedUrl,
       title: finalTitle,
       thumbnail: resolved.thumbnail,
       sourceType: resolved.sourceType,

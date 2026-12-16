@@ -7,6 +7,8 @@ const DEFAULT_DOMAINS = {
   vidara: 'https://vidara.so',
   byse: 'https://byse.sx',
   lulu: 'https://lulustream.com',
+  voe: 'https://voe.sx',
+  dood: 'https://dood.to',
 }
 
 function isSafePublicUrl(rawUrl) {
@@ -56,7 +58,7 @@ function cleanFilecode(val) {
   return s
 }
 
-function extractReturnedFilecode(res) {
+function extractReturnedFilecode(res, excludeNumericId = false) {
   if (!res) return ''
   if (typeof res.result === 'string' && res.result.length >= 5) return cleanFilecode(res.result)
   if (typeof res.data === 'string' && res.data.length >= 5) return cleanFilecode(res.data)
@@ -70,7 +72,13 @@ function extractReturnedFilecode(res) {
 
   for (const obj of candidates) {
     if (!obj || typeof obj !== 'object') continue
-    const rawVal = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.id || obj.link
+    const rawVal =
+      obj.filecode ||
+      obj.file_code ||
+      obj.code ||
+      obj.video_code ||
+      obj.link ||
+      (excludeNumericId ? '' : obj.id)
     const cleaned = cleanFilecode(rawVal)
     if (cleaned && cleaned.length >= 5) return cleaned
   }
@@ -84,6 +92,15 @@ function detectHostType(url, knownHostnames) {
     if (host.includes('vidara')) return 'vidara'
     if (host.includes('byse')) return 'byse'
     if (host.includes('lulu')) return 'lulu'
+    if (host.includes('voe')) return 'voe'
+    if (
+      host.includes('dood') ||
+      host.includes('ds2play') ||
+      host.includes('d000d') ||
+      host.includes('do7go')
+    ) {
+      return 'dood'
+    }
   } catch {
     // ignore
   }
@@ -158,9 +175,9 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
     }
   }
 
-  // 2. Try Byse / Lulu info & direct endpoints
-  if ((sourceHostType === 'byse' || sourceHostType === 'lulu') && sourceApi?.api_key) {
-    const base = (sourceApi.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
+  // 2. Try Byse / Lulu / VOE / Dood / Custom info & direct endpoints
+  if (sourceApi?.api_key && sourceApi?.base_url) {
+    const base = sourceApi.base_url.replace(/\/+$/, '')
     for (const path of [
       `/file/direct?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`,
       `/file/info?key=${encodeURIComponent(sourceApi.api_key)}&file_code=${encodeURIComponent(filecode)}`,
@@ -170,7 +187,8 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
           signal: AbortSignal.timeout(4000),
           cache: 'no-store',
         }).then((r) => r.json())
-        const item = Array.isArray(res?.result) ? res.result[0] : res?.result
+        const rawRes = res?.result
+        const item = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[filecode] || rawRes
         const candidates = [
           item?.direct_link,
           item?.download_url,
@@ -237,7 +255,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
 
     const enc = statusRes?.result?.encodings?.[0] || statusRes?.data?.encodings?.[0]
     const infoObj = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
-    const hasSize = Number(infoObj?.size || infoObj?.length || 0) > 0
+    const hasSize = Number(infoObj?.size || infoObj?.length || infoObj?.video_length || 0) > 0
 
     const progress = Number(enc?.progress_percentage ?? statusRes?.result?.progress ?? (hasSize ? 100 : 0))
     const statusText = enc?.status || statusRes?.result?.status || (hasSize ? 'ready' : 'processing')
@@ -331,18 +349,66 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     }
   }
 
-  // LuluStream
-  const encRes = await fetch(
-    `${base}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
-    { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-  )
-    .then((r) => r.json())
-    .catch(() => null)
+  if (hostType === 'voe') {
+    const infoRes = await fetch(
+      `${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+    )
+      .then((r) => r.json())
+      .catch(() => null)
 
+    const rawRes = infoRes?.result
+    const infoItem = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[filecode] || rawRes
+    const ready = Boolean(infoItem && (Number(infoItem.length || 0) > 0 || infoItem.title))
+
+    if (title && ready) {
+      await fetch(
+        `${base}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+        { cache: 'no-store' }
+      ).catch(() => {})
+    }
+
+    return {
+      success: true,
+      progress: ready ? 100 : 35,
+      status: ready ? 'ready' : 'processing',
+      ready,
+    }
+  }
+
+  // DoodStream, LuluStream & Custom XFS Hosts
+  const [infoRes, encRes] = await Promise.all([
+    fetch(`${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    })
+      .then((r) => r.json())
+      .catch(() => null),
+    fetch(
+      `${base}/${hostType === 'dood' ? 'urlupload/status' : 'file/encodings'}?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
+      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+    )
+      .then((r) => r.json())
+      .catch(() => null),
+  ])
+
+  const infoItem = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
   const encItem = Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result
-  const progress = Number(encItem?.progress || 0)
-  const statusText = encItem?.status || 'processing'
-  const ready = progress >= 100 || String(statusText).toLowerCase() === 'completed'
+  const hasLength = Number(infoItem?.length || infoItem?.file_length || 0) > 0
+  const progress = Number(encItem?.progress || (hasLength ? 100 : 0))
+  const statusText = encItem?.status || (hasLength ? 'ready' : 'processing')
+  const ready =
+    hasLength ||
+    Number(infoItem?.canplay || 0) === 1 ||
+    progress >= 100 ||
+    ['completed', 'finished', 'ready'].includes(String(statusText).toLowerCase())
+
+  if (title && ready) {
+    await fetch(
+      `${base}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+      { cache: 'no-store' }
+    ).catch(() => {})
+  }
 
   return {
     success: true,
@@ -356,7 +422,6 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
 
-    // Upload progress polling mode
     if (searchParams.get('checkUpload') === '1') {
       const hostType = (searchParams.get('hostType') || '').toLowerCase().trim()
       const filecode = (searchParams.get('filecode') || '').trim()
@@ -432,7 +497,7 @@ export async function GET(request) {
             const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
             const isActive = Boolean(
               info &&
-              (info.filecode || info.title || Number(info.size || info.length || 0) > 0) &&
+              (info.filecode || info.title || Number(info.size || info.length || info.video_length || 0) > 0) &&
               res?.status !== 404
             )
             return {
@@ -444,26 +509,29 @@ export async function GET(request) {
             }
           }
 
-          if (hostType === 'byse' || hostType === 'lulu') {
-            const base = (apiRow.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
-            const res = await fetch(
-              `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
-              { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-            ).then((r) => r.json())
+          const base = apiRow.base_url.replace(/\/+$/, '')
+          const res = await fetch(
+            `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+            { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+          ).then((r) => r.json())
 
-            const info = Array.isArray(res?.result) ? res.result[0] : res?.result
-            const isActive = Boolean(
-              res?.status === 200 &&
-              info &&
-              (info.file_code || info.file_title || Number(info.file_length || info.file_size || 0) > 0)
-            )
-            return {
-              url,
-              hostType,
-              filecode,
-              active: isActive,
-              statusText: isActive ? 'Active' : 'Inactive',
-            }
+          const rawRes = res?.result
+          const info = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[filecode] || rawRes
+          const isActive = Boolean(
+            res?.status === 200 &&
+            info &&
+            (info.file_code ||
+              info.filecode ||
+              info.file_title ||
+              info.title ||
+              Number(info.file_length || info.length || info.file_size || 0) > 0)
+          )
+          return {
+            url,
+            hostType,
+            filecode,
+            active: isActive,
+            statusText: isActive ? 'Active' : 'Inactive',
           }
         } catch {
           return {
@@ -473,14 +541,6 @@ export async function GET(request) {
             active: false,
             statusText: 'Unreachable',
           }
-        }
-
-        return {
-          url,
-          hostType,
-          filecode,
-          active: null,
-          statusText: 'Unknown host',
         }
       })
     )
@@ -507,7 +567,7 @@ export async function POST(request) {
     const cleanTarget = String(targetHostType || '').toLowerCase().trim()
     const cleanSource = String(sourceHostType || '').toLowerCase().trim()
 
-    if (!['vidara', 'byse', 'lulu'].includes(cleanTarget)) {
+    if (!cleanTarget || cleanTarget === 'myvidster' || cleanTarget === 'unknown') {
       return NextResponse.json({ error: 'Invalid target host.' }, { status: 400 })
     }
 
@@ -600,6 +660,42 @@ export async function POST(request) {
           { cache: 'no-store' }
         ).catch(() => {})
       }
+    } else if (cleanTarget === 'voe') {
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      newFilecode = extractReturnedFilecode(uploadRes, true)
+
+      if (!newFilecode) {
+        const queueId = uploadRes?.result?.id || uploadRes?.id
+        if (queueId) {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            await new Promise((r) => setTimeout(r, 1500))
+            const listRes = await fetch(
+              `${baseUrl}/upload/url/list?key=${encodeURIComponent(key)}&id=${encodeURIComponent(queueId)}`,
+              { cache: 'no-store' }
+            ).then((r) => r.json()).catch(() => null)
+            const rows = listRes?.list?.data || listRes?.result?.data || (Array.isArray(listRes?.result) ? listRes.result : [])
+            const item = rows.find((r) => String(r?.id) === String(queueId)) || rows[0]
+            if (item?.file_code) {
+              newFilecode = cleanFilecode(item.file_code)
+              break
+            }
+          }
+        }
+      }
+
+      if (newFilecode && title.trim()) {
+        await fetch(
+          `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}&title=${encodeURIComponent(title.trim())}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
+    } else if (cleanTarget === 'dood') {
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}${
+        title.trim() ? `&new_title=${encodeURIComponent(title.trim())}` : ''
+      }`
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      newFilecode = extractReturnedFilecode(uploadRes)
     } else {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
@@ -619,10 +715,13 @@ export async function POST(request) {
       )
     }
 
-    const embedDomain = (activeDomainsByType[cleanTarget] || DEFAULT_DOMAINS[cleanTarget]).replace(/\/+$/, '')
+    const embedDomain = (
+      activeDomainsByType[cleanTarget] ||
+      DEFAULT_DOMAINS[cleanTarget] ||
+      `https://${cleanTarget}.com`
+    ).replace(/\/+$/, '')
     const newEmbedUrl = `${embedDomain}/e/${newFilecode}`
 
-    // Replace dead URL or append missing mirror (keeping Server 1 = Vidara, Server 2 = Byse)
     const existingUrls = String(currentVideoUrl || '')
       .split(',')
       .map((u) => u.trim())

@@ -6,6 +6,14 @@ export const dynamic = 'force-dynamic'
 const thumbCache = globalThis.__adminThumbCache || (globalThis.__adminThumbCache = new Map())
 const CACHE_TTL_MS = 10 * 60 * 1000
 
+const DEFAULT_API_BASES = {
+  vidara: 'https://api.vidara.so/v1',
+  byse: 'https://api.byse.sx',
+  lulu: 'https://api.lulustream.com/api',
+  voe: 'https://voe.sx/api',
+  dood: 'https://doodapi.co/api',
+}
+
 function healNestedUrl(rawUrl) {
   const s = (rawUrl || '').trim()
   const lastHttp = s.lastIndexOf('http')
@@ -44,6 +52,15 @@ function detectHostType(url, knownHostnames) {
     if (host.includes('vidara')) return 'vidara'
     if (host.includes('byse')) return 'byse'
     if (host.includes('lulu')) return 'lulu'
+    if (host.includes('voe')) return 'voe'
+    if (
+      host.includes('dood') ||
+      host.includes('ds2play') ||
+      host.includes('d000d') ||
+      host.includes('do7go')
+    ) {
+      return 'dood'
+    }
   } catch {
     // ignore
   }
@@ -84,7 +101,7 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
   try {
     if (hostType === 'vidara') {
       if (apiRow?.api_key) {
-        const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
+        const base = (apiRow.base_url || DEFAULT_API_BASES.vidara).replace(/\/+$/, '')
         const res = await fetch(
           `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(filecode)}`,
           { signal: AbortSignal.timeout(4500), cache: 'no-store' }
@@ -140,24 +157,32 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
           }
         }
       }
-    } else if ((hostType === 'byse' || hostType === 'lulu') && apiRow?.api_key) {
-      const base = (apiRow.base_url || 'https://api.byse.sx').replace(/\/+$/, '')
-      const res = await fetch(
-        `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
-        { signal: AbortSignal.timeout(4500), cache: 'no-store' }
-      ).then((r) => r.json()).catch(() => null)
+    } else if (apiRow?.api_key) {
+      const base = (apiRow.base_url || DEFAULT_API_BASES[hostType] || '').replace(/\/+$/, '')
+      if (base) {
+        const res = await fetch(
+          `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+          { signal: AbortSignal.timeout(4500), cache: 'no-store' }
+        ).then((r) => r.json()).catch(() => null)
 
-      const info = Array.isArray(res?.result) ? res.result[0] : res?.result
-      thumbnail =
-        info?.file_single_img ||
-        info?.file_splash_image ||
-        info?.player_img ||
-        info?.thumbnail ||
-        ''
-      duration = formatDuration(
-        info?.file_length || info?.length || info?.video_length || info?.duration,
-        false
-      )
+        const rawRes = res?.result
+        const info = Array.isArray(rawRes)
+          ? rawRes[0]
+          : rawRes?.[filecode] || rawRes
+
+        thumbnail =
+          info?.file_single_img ||
+          info?.file_splash_image ||
+          info?.single_img ||
+          info?.splash_img ||
+          info?.player_img ||
+          info?.thumbnail ||
+          ''
+        duration = formatDuration(
+          info?.file_length || info?.length || info?.video_length || info?.duration,
+          false
+        )
+      }
     }
   } catch {
     // ignore timeout
