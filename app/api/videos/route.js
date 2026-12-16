@@ -89,9 +89,13 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
   const filecode = extractFileCode(url)
   if (!filecode) return null
 
-  const cacheKey = `v3:${hostType}:${filecode}`
+  const cacheKey = `v4:${hostType}:${filecode}`
   const cached = thumbCache.get(cacheKey)
-  if (cached && Date.now() - cached.ts < CACHE_TTL_MS && cached.thumbnail && cached.duration) {
+  if (
+    cached &&
+    Date.now() - cached.ts < CACHE_TTL_MS &&
+    (hostType === 'byse' ? cached.duration : cached.thumbnail && cached.duration)
+  ) {
     return cached
   }
 
@@ -157,43 +161,92 @@ async function fetchLiveHostMeta(url, hostType, apiRow) {
           }
         }
       }
-    } else if (apiRow?.api_key) {
-      const base = (apiRow.base_url || DEFAULT_API_BASES[hostType] || '').replace(/\/+$/, '')
-      if (base) {
-        const res = await fetch(
-          `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
-          { signal: AbortSignal.timeout(4500), cache: 'no-store' }
-        ).then((r) => r.json()).catch(() => null)
+    } else {
+      if (apiRow?.api_key) {
+        const base = (apiRow.base_url || DEFAULT_API_BASES[hostType] || '').replace(/\/+$/, '')
+        if (base) {
+          const res = await fetch(
+            `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(filecode)}`,
+            { signal: AbortSignal.timeout(4500), cache: 'no-store' }
+          ).then((r) => r.json()).catch(() => null)
 
-        const rawRes = res?.result
-        const info = Array.isArray(rawRes)
-          ? rawRes[0]
-          : rawRes?.[filecode] || rawRes
+          const rawRes = res?.result
+          const info = Array.isArray(rawRes)
+            ? rawRes[0]
+            : rawRes?.[filecode] || rawRes
 
-        thumbnail =
-          info?.file_single_img ||
-          info?.file_splash_image ||
-          info?.single_img ||
-          info?.splash_img ||
-          info?.player_img ||
-          info?.thumbnail ||
-          ''
-        duration = formatDuration(
-          info?.file_length || info?.length || info?.video_length || info?.duration,
-          false
-        )
+          duration = formatDuration(
+            info?.file_length || info?.length || info?.video_length || info?.duration,
+            false
+          )
+
+          // Exclude Byse from thumbnail extraction
+          if (hostType !== 'byse') {
+            thumbnail =
+              info?.file_single_img ||
+              info?.file_splash_image ||
+              info?.single_img ||
+              info?.splash_img ||
+              info?.player_img ||
+              info?.thumbnail ||
+              ''
+          }
+        }
+      }
+
+      if (!thumbnail && hostType !== 'byse') {
+        try {
+          const html = await fetch(url, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+            },
+            signal: AbortSignal.timeout(3500),
+            cache: 'no-store',
+          }).then((r) => r.text())
+
+          const ogMatch =
+            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/poster=["'](https?:\/\/[^"']+)["']/i)
+
+          if (ogMatch?.[1] && ogMatch[1].startsWith('http')) {
+            thumbnail = ogMatch[1].trim()
+          }
+        } catch {
+          // ignore
+        }
       }
     }
   } catch {
     // ignore timeout
   }
 
-  if (thumbnail || duration) {
-    const entry = { thumbnail, duration, ts: Date.now() }
-    if (thumbnail && duration) thumbCache.set(cacheKey, entry)
+  const finalThumb = hostType === 'byse' ? '' : thumbnail
+  if (finalThumb || duration) {
+    const entry = { thumbnail: finalThumb, duration, ts: Date.now() }
+    if ((hostType === 'byse' && duration) || (finalThumb && duration)) {
+      thumbCache.set(cacheKey, entry)
+    }
     return entry
   }
   return null
+}
+
+function getMetadataPriorityList(urls, knownHostnames) {
+  const rank = (type) => {
+    if (type === 'vidara') return 0
+    if (type && type !== 'byse') return 1
+    if (type === 'byse') return 2
+    return 3
+  }
+  return urls
+    .map((url) => {
+      const type = detectHostType(url, knownHostnames)
+      return { url, type, r: rank(type) }
+    })
+    .filter((item) => Boolean(item.type))
+    .sort((a, b) => a.r - b.r)
 }
 
 async function enrichVideo(video, domainRows, apiRows) {
@@ -223,12 +276,17 @@ async function enrichVideo(video, domainRows, apiRows) {
   let liveDuration = (video.duration || '').trim()
 
   if (!liveThumb || !liveDuration || liveDuration === 'HD') {
-    for (const u of urls) {
-      const type = detectHostType(u, knownHostnames)
-      if (!type) continue
-      const meta = await fetchLiveHostMeta(u, type, apiByType[type])
-      if (meta?.thumbnail && !liveThumb) liveThumb = meta.thumbnail
-      if (meta?.duration && (!liveDuration || liveDuration === 'HD')) liveDuration = meta.duration
+    const prioritized = getMetadataPriorityList(urls, knownHostnames)
+    for (const { url, type } of prioritized) {
+      if (type === 'byse' && liveDuration && liveDuration !== 'HD') continue
+
+      const meta = await fetchLiveHostMeta(url, type, apiByType[type])
+      if (type !== 'byse' && meta?.thumbnail && !liveThumb) {
+        liveThumb = meta.thumbnail
+      }
+      if (meta?.duration && (!liveDuration || liveDuration === 'HD')) {
+        liveDuration = meta.duration
+      }
       if (liveThumb && liveDuration && liveDuration !== 'HD') break
     }
   }
