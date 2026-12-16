@@ -40,6 +40,18 @@ interface ModelItem {
   name: string
 }
 
+interface HostApiRow {
+  id: number
+  label: string
+  host_type: string
+  is_active: boolean
+}
+
+interface AvailableHost {
+  hostType: string
+  label: string
+}
+
 interface MyVidsterAccount {
   id: number
   label: string
@@ -117,6 +129,7 @@ export default function MultiActionModal({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null)
 
   const [models, setModels] = useState<ModelItem[]>([])
+  const [availableHosts, setAvailableHosts] = useState<AvailableHost[]>([])
   const [modelInput, setModelInput] = useState('')
   const [tagsInput, setTagsInput] = useState('')
   const [tagSaveMode, setTagSaveMode] = useState<'replace' | 'append'>('replace')
@@ -130,10 +143,12 @@ export default function MultiActionModal({
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
 
-  // Dead/Missing Host Recovery + Live Upload Polling State
+  // Dead/Missing Host Recovery + Inline Status & Live Polling State
+  const [selectedTargetHost, setSelectedTargetHost] = useState('')
   const [recoveringHost, setRecoveringHost] = useState(false)
   const [manualRawUrl, setManualRawUrl] = useState('')
   const [needsManualPrompt, setNeedsManualPrompt] = useState(false)
+  const [recoveryMsg, setRecoveryMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null)
   const [uploadJob, setUploadJob] = useState<RecoveryUploadJob | null>(null)
 
   // Bookmark State
@@ -184,10 +199,12 @@ export default function MultiActionModal({
     if (!isOpen) return
     setTab(initialTab)
     setStatusMsg(null)
+    setRecoveryMsg(null)
     setMvProgress('')
     setManualRawUrl('')
     setNeedsManualPrompt(false)
     setUploadJob(null)
+    setSelectedTargetHost('')
 
     if (selectedVideos.length === 1) {
       const v = selectedVideos[0]
@@ -245,6 +262,22 @@ export default function MultiActionModal({
       })
       .catch(() => {})
 
+    fetch('/api/host-apis')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) {
+          const map = new Map<string, AvailableHost>()
+          for (const row of d as HostApiRow[]) {
+            const type = (row.host_type || '').toLowerCase().trim()
+            if (row.is_active && type && type !== 'myvidster' && !map.has(type)) {
+              map.set(type, { hostType: type, label: row.label })
+            }
+          }
+          setAvailableHosts(Array.from(map.values()))
+        }
+      })
+      .catch(() => {})
+
     fetch('/api/myvidster')
       .then((r) => r.json())
       .then((d) => {
@@ -257,6 +290,43 @@ export default function MultiActionModal({
       })
       .catch(() => {})
   }, [isOpen, initialTab, selectedVideos])
+
+  // Compute all candidate target hosts (dead servers on this video + any active hosts not yet on this video)
+  const activeServers = serverStatuses.filter((s) => s.active === true)
+  const deadServers = serverStatuses.filter((s) => s.active === false)
+  const activeTypeSet = new Set(activeServers.map((s) => s.hostType.toLowerCase()))
+  const deadTypeSet = new Set(deadServers.map((s) => s.hostType.toLowerCase()))
+
+  const targetHostOptions: { hostType: string; badge: 'dead' | 'backup' }[] = []
+  const seenTargets = new Set<string>()
+
+  for (const ds of deadServers) {
+    const t = ds.hostType.toLowerCase()
+    if (t && t !== 'unknown' && !seenTargets.has(t)) {
+      seenTargets.add(t)
+      targetHostOptions.push({ hostType: t, badge: 'dead' })
+    }
+  }
+  for (const ah of availableHosts) {
+    const t = ah.hostType.toLowerCase()
+    if (!activeTypeSet.has(t) && !seenTargets.has(t)) {
+      seenTargets.add(t)
+      targetHostOptions.push({
+        hostType: t,
+        badge: deadTypeSet.has(t) ? 'dead' : 'backup',
+      })
+    }
+  }
+
+  useEffect(() => {
+    if (targetHostOptions.length === 0) {
+      setSelectedTargetHost('')
+      return
+    }
+    if (!targetHostOptions.some((o) => o.hostType === selectedTargetHost)) {
+      setSelectedTargetHost(targetHostOptions[0].hostType)
+    }
+  }, [serverStatuses, availableHosts, selectedTargetHost])
 
   // Live poll upload/encoding progress after a re-upload or backup upload is queued
   useEffect(() => {
@@ -287,14 +357,14 @@ export default function MultiActionModal({
           )
 
           if (data.ready) {
-            setStatusMsg({
+            setRecoveryMsg({
               type: 'ok',
               text: `${uploadJob.hostType.toUpperCase()} upload is live and ready!`,
             })
             checkVideoServerStatuses(editVideoUrl)
             onSuccess()
           } else if (data.failed) {
-            setStatusMsg({
+            setRecoveryMsg({
               type: 'err',
               text: data.error || `${uploadJob.hostType.toUpperCase()} upload failed.`,
             })
@@ -315,6 +385,7 @@ export default function MultiActionModal({
   const handleOpenEditTab = () => {
     setTab('edit')
     setStatusMsg(null)
+    setRecoveryMsg(null)
     setManualRawUrl('')
     setNeedsManualPrompt(false)
     setUploadJob(null)
@@ -366,11 +437,16 @@ export default function MultiActionModal({
     targetHostType: string,
     useManualUrl: boolean
   ) => {
-    if (!singleVideo) return
+    if (!singleVideo || !targetHostType) return
     if (useManualUrl && !manualRawUrl.trim()) return
 
     setRecoveringHost(true)
-    setStatusMsg(null)
+    setRecoveryMsg({
+      type: 'info',
+      text: useManualUrl
+        ? `Uploading raw link to ${targetHostType.toUpperCase()}...`
+        : `Extracting raw link from ${sourceSrv.hostType.toUpperCase()} & queuing on ${targetHostType.toUpperCase()}...`,
+    })
     setUploadJob(null)
 
     try {
@@ -393,12 +469,12 @@ export default function MultiActionModal({
       if (!res.ok) {
         if (data.needsManual) {
           setNeedsManualPrompt(true)
-          setStatusMsg({
+          setRecoveryMsg({
             type: 'info',
             text: data.error || 'Auto-extract unavailable. Paste a direct MP4/M3U8 link (e.g. from 1DM) below.',
           })
         } else {
-          setStatusMsg({
+          setRecoveryMsg({
             type: 'err',
             text: data.error || 'Upload failed.',
           })
@@ -413,7 +489,6 @@ export default function MultiActionModal({
       setManualRawUrl('')
       setNeedsManualPrompt(false)
 
-      // Start live upload progress polling!
       setUploadJob({
         hostType: targetHostType,
         filecode: data.filecode,
@@ -423,13 +498,13 @@ export default function MultiActionModal({
         ready: false,
       })
 
-      setStatusMsg({
+      setRecoveryMsg({
         type: 'info',
-        text: `Upload queued on ${targetHostType.toUpperCase()} (${data.filecode}). Tracking live status below...`,
+        text: `Upload queued on ${targetHostType.toUpperCase()} (${data.filecode}). Tracking live progress below...`,
       })
       onSuccess()
     } catch (err) {
-      setStatusMsg({
+      setRecoveryMsg({
         type: 'err',
         text: err instanceof Error ? err.message : 'Upload request failed',
       })
@@ -636,29 +711,8 @@ export default function MultiActionModal({
     onClose()
   }
 
-  // Evaluate recovery (dead server) OR missing backup mirror (single server like Vidara-only)
-  const activeServers = serverStatuses.filter((s) => s.active === true)
-  const deadServers = serverStatuses.filter((s) => s.active === false)
-  const hasVidara = serverStatuses.some((s) => s.hostType === 'vidara')
-  const hasByse = serverStatuses.some((s) => s.hostType === 'byse')
-
   const recoverySource = activeServers[0] || null
-  let recoveryTargetHost = ''
-  let isMissingBackup = false
-
-  if (recoverySource && deadServers.length > 0) {
-    recoveryTargetHost = deadServers[0].hostType
-  } else if (recoverySource && deadServers.length === 0) {
-    if (recoverySource.hostType === 'vidara' && !hasByse) {
-      recoveryTargetHost = 'byse'
-      isMissingBackup = true
-    } else if (recoverySource.hostType === 'byse' && !hasVidara) {
-      recoveryTargetHost = 'vidara'
-      isMissingBackup = true
-    }
-  }
-
-  const canRecoverOrBackup = Boolean(recoverySource && recoveryTargetHost)
+  const canRecoverOrBackup = Boolean(recoverySource && targetHostOptions.length > 0 && selectedTargetHost)
   const areAllServersDead =
     serverStatuses.length > 0 &&
     activeServers.length === 0 &&
@@ -691,7 +745,7 @@ export default function MultiActionModal({
           </button>
         </div>
 
-        {statusMsg && (
+        {statusMsg && tab !== 'edit' && (
           <div
             className={`mb-3 p-2.5 rounded-lg border text-xs font-semibold ${
               statusMsg.type === 'ok'
@@ -889,7 +943,7 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Host Status + Recovery / Backup Section */}
+            {/* Host Status + Recovery / Backup Section (with inline status right next to controls) */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
@@ -909,7 +963,7 @@ export default function MultiActionModal({
               {checkingStatus && serverStatuses.length === 0 ? (
                 <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400 py-1">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Checking Vidara / Byse status...
+                  Checking host servers...
                 </div>
               ) : serverStatuses.length === 0 ? (
                 <p className="text-[11px] text-slate-400 dark:text-zinc-500">No valid server URLs found.</p>
@@ -950,7 +1004,103 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Live Upload / Encoding Status Bar */}
+              {/* Recover / Backup to ANY available host */}
+              {canRecoverOrBackup && recoverySource && (
+                <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
+                  <div>
+                    <p className="text-[10.5px] font-bold text-slate-600 dark:text-zinc-400 mb-1.5">
+                      Target Host to Re-upload / Backup ({recoverySource.hostType.toUpperCase()} →)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {targetHostOptions.map((opt) => {
+                        const isSelected = selectedTargetHost === opt.hostType
+                        return (
+                          <button
+                            key={opt.hostType}
+                            type="button"
+                            disabled={recoveringHost}
+                            onClick={() => {
+                              setSelectedTargetHost(opt.hostType)
+                              setRecoveryMsg(null)
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold uppercase border transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#EE6C4D] text-white border-[#EE6C4D] shadow-xs'
+                                : 'bg-white dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-[#EE6C4D]'
+                            }`}
+                          >
+                            {opt.hostType}
+                            <span className="ml-1 opacity-75 font-normal">
+                              ({opt.badge === 'dead' ? 'Dead' : 'Backup'})
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={recoveringHost}
+                    onClick={() => handleRecoverOrBackupHost(recoverySource, selectedTargetHost, false)}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {recoveringHost ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
+                    ) : (
+                      <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
+                    )}
+                    Auto Re-upload ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
+                  </button>
+
+                  {/* Manual Direct Raw Link Fallback (e.g. from 1DM) */}
+                  <div
+                    className={`p-2.5 rounded-xl border space-y-2 ${
+                      needsManualPrompt
+                        ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-400 dark:border-amber-500/50'
+                        : 'bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10'
+                    }`}
+                  >
+                    <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
+                      Manual Direct Raw Link (e.g. from 1DM) → {selectedTargetHost.toUpperCase()}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={manualRawUrl}
+                        onChange={(e) => setManualRawUrl(e.target.value)}
+                        placeholder="https://.../video.mp4 or .m3u8"
+                        className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                      />
+                      <button
+                        type="button"
+                        disabled={recoveringHost || !manualRawUrl.trim()}
+                        onClick={() => handleRecoverOrBackupHost(recoverySource, selectedTargetHost, true)}
+                        className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Upload
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Recovery / Upload Feedback Message (Right next to upload buttons!) */}
+              {recoveryMsg && (
+                <div
+                  className={`p-2.5 rounded-lg border text-[11px] font-semibold ${
+                    recoveryMsg.type === 'ok'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : recoveryMsg.type === 'info'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                      : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {recoveryMsg.text}
+                </div>
+              )}
+
+              {/* Inline Live Upload / Encoding Status Bar */}
               {uploadJob && (
                 <div className="p-2.5 rounded-xl bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -996,63 +1146,6 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Recover Dead Host OR Create Backup Mirror (when only 1 host exists, e.g. Vidara-only) */}
-              {canRecoverOrBackup && recoverySource && recoveryTargetHost && (
-                <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
-                  {isMissingBackup && (
-                    <p className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
-                      Only {recoverySource.hostType.toUpperCase()} found — create a {recoveryTargetHost.toUpperCase()} backup in case it gets deleted:
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={recoveringHost}
-                    onClick={() => handleRecoverOrBackupHost(recoverySource, recoveryTargetHost, false)}
-                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    {recoveringHost ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
-                    ) : (
-                      <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
-                    )}
-                    {isMissingBackup
-                      ? `Backup to ${recoveryTargetHost.toUpperCase()} (${recoverySource.hostType.toUpperCase()} → ${recoveryTargetHost.toUpperCase()})`
-                      : `Auto Re-upload (${recoverySource.hostType.toUpperCase()} → ${recoveryTargetHost.toUpperCase()})`}
-                  </button>
-
-                  {/* Manual Direct Raw Link Fallback (e.g. from 1DM) */}
-                  <div
-                    className={`p-2.5 rounded-xl border space-y-2 ${
-                      needsManualPrompt
-                        ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-400 dark:border-amber-500/50'
-                        : 'bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10'
-                    }`}
-                  >
-                    <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
-                      Manual Direct Raw Link (e.g. from 1DM) → {recoveryTargetHost.toUpperCase()}
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={manualRawUrl}
-                        onChange={(e) => setManualRawUrl(e.target.value)}
-                        placeholder="https://.../video.mp4 or .m3u8"
-                        className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
-                      />
-                      <button
-                        type="button"
-                        disabled={recoveringHost || !manualRawUrl.trim()}
-                        onClick={() => handleRecoverOrBackupHost(recoverySource, recoveryTargetHost, true)}
-                        className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                      >
-                        Upload
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {/* Both / All Servers Dead -> Delete Option */}
               {areAllServersDead && (
                 <div className="pt-1">
@@ -1067,6 +1160,20 @@ export default function MultiActionModal({
                 </div>
               )}
             </div>
+
+            {statusMsg && (
+              <div
+                className={`p-2.5 rounded-lg border text-xs font-semibold ${
+                  statusMsg.type === 'ok'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    : statusMsg.type === 'info'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                }`}
+              >
+                {statusMsg.text}
+              </div>
+            )}
 
             <div className="flex gap-2 pt-1">
               <button
