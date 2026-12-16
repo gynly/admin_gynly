@@ -117,6 +117,14 @@ function appendTagToCsv(currentCsv: string, tagToAdd: string): string {
   return [...list, tagToAdd].join(', ')
 }
 
+function buildTweetText(videos: VideoItem[], baseDomain: string): string {
+  const cleanDomain = baseDomain.trim().replace(/\/+$/, '')
+  return videos
+    .slice(0, 3)
+    .map((v) => `${v.title}\n${cleanDomain ? `${cleanDomain}/player/${v.id}` : `/player/${v.id}`}`)
+    .join('\n\n')
+}
+
 export default function MultiActionModal({
   isOpen,
   onClose,
@@ -158,7 +166,8 @@ export default function MultiActionModal({
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [selectedChannelId, setSelectedChannelId] = useState<string>('')
   const [privacy, setPrivacy] = useState<'2' | '0' | '1'>('2')
-  const [siteUrl, setSiteUrl] = useState('https://gaynly.site')
+  const [siteUrl, setSiteUrl] = useState('')
+  const [savingSiteUrl, setSavingSiteUrl] = useState(false)
   const [mvProgress, setMvProgress] = useState<string>('')
   const [xTweetText, setXTweetText] = useState('')
 
@@ -206,6 +215,9 @@ export default function MultiActionModal({
     setUploadJob(null)
     setSelectedTargetHost('')
 
+    // Clear legacy cached browser domain so /api/site-config is always the single source of truth
+    localStorage.removeItem('gaynly_client_domain')
+
     if (selectedVideos.length === 1) {
       const v = selectedVideos[0]
       setEditTitle(v.title || '')
@@ -245,15 +257,16 @@ export default function MultiActionModal({
       setTagSaveMode('append')
     }
 
-    const savedDomain = localStorage.getItem('gaynly_client_domain')
-    const baseDomain = savedDomain || 'https://gaynly.site'
-    setSiteUrl(baseDomain)
-
-    const tweetLines = selectedVideos
-      .slice(0, 3)
-      .map((v) => `${v.title}\n${baseDomain.replace(/\/+$/, '')}/player/${v.id}`)
-      .join('\n\n')
-    setXTweetText(tweetLines)
+    fetch('/api/site-config')
+      .then((r) => r.json())
+      .then((d) => {
+        const fetchedUrl = String(d?.siteUrl || '').trim()
+        setSiteUrl(fetchedUrl)
+        setXTweetText(buildTweetText(selectedVideos, fetchedUrl))
+      })
+      .catch(() => {
+        setXTweetText(buildTweetText(selectedVideos, ''))
+      })
 
     fetch('/api/models')
       .then((r) => r.json())
@@ -291,7 +304,6 @@ export default function MultiActionModal({
       .catch(() => {})
   }, [isOpen, initialTab, selectedVideos])
 
-  // Compute all candidate target hosts (dead servers on this video + any active hosts not yet on this video)
   const activeServers = serverStatuses.filter((s) => s.active === true)
   const deadServers = serverStatuses.filter((s) => s.active === false)
   const activeTypeSet = new Set(activeServers.map((s) => s.hostType.toLowerCase()))
@@ -328,7 +340,6 @@ export default function MultiActionModal({
     }
   }, [serverStatuses, availableHosts, selectedTargetHost])
 
-  // Live poll upload/encoding progress after a re-upload or backup upload is queued
   useEffect(() => {
     if (!isOpen || !uploadJob || uploadJob.ready || uploadJob.failed) return
 
@@ -629,7 +640,41 @@ export default function MultiActionModal({
     }
   }
 
+  const persistSiteUrlToRoute = async (rawUrl: string): Promise<string> => {
+    const res = await fetch('/api/site-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteUrl: rawUrl }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Failed to save Client Site Domain')
+    const saved = String(data.siteUrl || rawUrl).trim()
+    setSiteUrl(saved)
+    setXTweetText(buildTweetText(selectedVideos, saved))
+    return saved
+  }
+
+  const handleSaveSiteUrl = async () => {
+    if (!siteUrl.trim()) return
+    setSavingSiteUrl(true)
+    setStatusMsg(null)
+    try {
+      const saved = await persistSiteUrlToRoute(siteUrl)
+      setStatusMsg({ type: 'ok', text: `Client Site Domain saved: ${saved}` })
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save domain',
+      })
+    }
+    setSavingSiteUrl(false)
+  }
+
   const handleMyVidsterQueue = async () => {
+    if (!siteUrl.trim()) {
+      setStatusMsg({ type: 'err', text: 'Please enter your Client Site Domain first.' })
+      return
+    }
     if (!selectedAccountId) {
       setStatusMsg({ type: 'err', text: 'Please add a MyVidster account in API Credentials first.' })
       return
@@ -638,9 +683,16 @@ export default function MultiActionModal({
       setStatusMsg({ type: 'err', text: 'Please select or add a Channel first.' })
       return
     }
-    localStorage.setItem('gaynly_client_domain', siteUrl)
+
     setBusy(true)
     setStatusMsg(null)
+
+    let activeSiteUrl = siteUrl.trim()
+    try {
+      activeSiteUrl = await persistSiteUrlToRoute(activeSiteUrl)
+    } catch {
+      // continue with provided siteUrl
+    }
 
     let successCount = 0
     let lastError = ''
@@ -658,7 +710,7 @@ export default function MultiActionModal({
             accountId: selectedAccountId,
             channelId: selectedChannelId,
             privacy,
-            siteUrl,
+            siteUrl: activeSiteUrl,
             video: vid,
           }),
         })
@@ -698,7 +750,9 @@ export default function MultiActionModal({
   }
 
   const handlePostToX = async () => {
-    localStorage.setItem('gaynly_client_domain', siteUrl)
+    if (siteUrl.trim()) {
+      await persistSiteUrlToRoute(siteUrl).catch(() => {})
+    }
     const intentUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(xTweetText)}`
     window.open(intentUrl, '_blank', 'noopener,noreferrer')
 
@@ -943,7 +997,7 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Host Status + Recovery / Backup Section (with inline status right next to controls) */}
+            {/* Host Status + Recovery / Backup Section */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
@@ -1004,7 +1058,6 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Recover / Backup to ANY available host */}
               {canRecoverOrBackup && recoverySource && (
                 <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
                   <div>
@@ -1053,7 +1106,6 @@ export default function MultiActionModal({
                     Auto Re-upload ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
                   </button>
 
-                  {/* Manual Direct Raw Link Fallback (e.g. from 1DM) */}
                   <div
                     className={`p-2.5 rounded-xl border space-y-2 ${
                       needsManualPrompt
@@ -1085,7 +1137,6 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Inline Recovery / Upload Feedback Message (Right next to upload buttons!) */}
               {recoveryMsg && (
                 <div
                   className={`p-2.5 rounded-lg border text-[11px] font-semibold ${
@@ -1100,7 +1151,6 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Inline Live Upload / Encoding Status Bar */}
               {uploadJob && (
                 <div className="p-2.5 rounded-xl bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1146,7 +1196,6 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {/* Both / All Servers Dead -> Delete Option */}
               {areAllServersDead && (
                 <div className="pt-1">
                   <button
@@ -1429,12 +1478,29 @@ export default function MultiActionModal({
               <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
                 Client Site Domain
               </label>
-              <input
-                type="text"
-                value={siteUrl}
-                onChange={(e) => setSiteUrl(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={siteUrl}
+                  placeholder="https://www.gaynly.site"
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    setSiteUrl(nextVal)
+                    setXTweetText(buildTweetText(selectedVideos, nextVal))
+                  }}
+                  className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveSiteUrl}
+                  disabled={savingSiteUrl || !siteUrl.trim()}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#182238] dark:bg-white/10 hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                  title="Save Client Site Domain"
+                >
+                  {savingSiteUrl ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                  Save
+                </button>
+              </div>
             </div>
 
             {bookmarkPlatform === 'myvidster' ? (
@@ -1538,7 +1604,7 @@ export default function MultiActionModal({
                   <button
                     type="button"
                     onClick={handleMyVidsterQueue}
-                    disabled={busy || mvAccounts.length === 0 || !selectedChannelId}
+                    disabled={busy || mvAccounts.length === 0 || !selectedChannelId || !siteUrl.trim()}
                     className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
@@ -1565,7 +1631,8 @@ export default function MultiActionModal({
                   <button
                     type="button"
                     onClick={handlePostToX}
-                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-white/10"
+                    disabled={!siteUrl.trim()}
+                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-white/10 disabled:opacity-50"
                   >
                     <ExternalLink className="w-4 h-4" />
                     Post to X.com

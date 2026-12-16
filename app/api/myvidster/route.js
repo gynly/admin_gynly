@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabase } from '../../../utils/supabase'
+import { getClientSiteUrl, normalizeSiteUrl } from '../../../utils/siteConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,7 +59,7 @@ export async function POST(request) {
     const body = await request.json()
     const { action, accountId } = body
 
-    // 1. ADD CHANNEL VIA FULL URL OR ID (Auto-Extract ID + Clean Name)
+    // 1. ADD CHANNEL VIA FULL URL OR ID
     if (action === 'add_channel_url') {
       const { channelInput, userId } = body
       const parsed = parseChannelInput(channelInput)
@@ -70,7 +71,6 @@ export async function POST(request) {
         )
       }
 
-      // Check if already in DB (update name if changed)
       const { data: existing } = await supabase
         .from('myvidster_channels')
         .select('id')
@@ -128,7 +128,7 @@ export async function POST(request) {
 
     // 3. BOOKMARK VIDEO (Official MyVidster v1 API)
     if (action === 'bookmark_video') {
-      const { video, channelId, privacy = '2', siteUrl = 'https://gaynly.site' } = body
+      const { video, channelId, privacy = '2', siteUrl } = body
       if (!video) {
         return NextResponse.json({ error: 'Missing video data' }, { status: 400 })
       }
@@ -139,7 +139,14 @@ export async function POST(request) {
         )
       }
 
-      const cleanBase = siteUrl.replace(/\/+$/, '')
+      const cleanBase = normalizeSiteUrl(siteUrl) || (await getClientSiteUrl())
+      if (!cleanBase) {
+        return NextResponse.json(
+          { error: 'Client Site Domain is not set. Enter and save your Client Site Domain first.' },
+          { status: 400 }
+        )
+      }
+
       const targetUrl = `${cleanBase}/player/${video.id}`
       const firstEmbed = (video.video_url || '').split(',')[0].trim()
       const embedHtml = firstEmbed
