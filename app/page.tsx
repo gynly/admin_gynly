@@ -19,7 +19,93 @@ import {
   SlidersHorizontal,
   Film,
   Edit3,
+  RefreshCw,
 } from 'lucide-react'
+
+interface ServerStatusItem {
+  url: string
+  hostType: string
+  filecode: string
+  active: boolean | null
+  statusText: string
+}
+
+interface HostApiItem {
+  host_type: string
+  is_active: boolean
+}
+
+const HOST_BADGE_STYLE: Record<string, { short: string; activeCls: string }> = {
+  vidara: { short: 'Vd', activeCls: 'bg-[#F97316] text-white' },
+  byse: { short: 'By', activeCls: 'bg-[#3B82F6] text-white' },
+  voe: { short: 'Vo', activeCls: 'bg-[#06B6D4] text-white' },
+  dood: { short: 'Dd', activeCls: 'bg-[#EAB308] text-slate-950' },
+  lulu: { short: 'Lu', activeCls: 'bg-[#EC4899] text-white' },
+}
+
+function getHostOrderRank(hostType: string): number {
+  const order = ['vidara', 'byse', 'voe', 'dood', 'lulu']
+  const idx = order.indexOf(hostType.toLowerCase())
+  return idx === -1 ? 99 : idx
+}
+
+function HostLogoBadge({
+  hostType,
+  state,
+}: {
+  hostType: string
+  state: 'live' | 'dead' | 'checking'
+}) {
+  const t = hostType.toLowerCase()
+  const style = HOST_BADGE_STYLE[t] || {
+    short: t.slice(0, 2).toUpperCase(),
+    activeCls: 'bg-violet-600 text-white',
+  }
+
+  const circleCls =
+    state === 'live'
+      ? `${style.activeCls} ring-1 ring-white/50 shadow-md`
+      : state === 'dead'
+      ? 'bg-zinc-600/85 text-zinc-300 opacity-80 grayscale ring-1 ring-white/25 shadow-sm'
+      : 'bg-black/45 text-white/70 animate-pulse ring-1 ring-white/20'
+
+  return (
+    <span
+      title={`${hostType.toUpperCase()}: ${
+        state === 'live' ? 'Live' : state === 'dead' ? 'Dead / Missing' : 'Checking...'
+      }`}
+      className={`relative w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full flex items-center justify-center text-[7.5px] sm:text-[8px] font-extrabold leading-none tracking-tight select-none pointer-events-none ${circleCls}`}
+    >
+      <span>{style.short}</span>
+      {state === 'dead' && (
+        <svg
+          viewBox="0 0 20 20"
+          className="absolute inset-0 w-full h-full pointer-events-none"
+          aria-hidden="true"
+        >
+          <line
+            x1="3"
+            y1="3"
+            x2="17"
+            y2="17"
+            stroke="rgba(0,0,0,0.65)"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+          />
+          <line
+            x1="3"
+            y1="3"
+            x2="17"
+            y2="17"
+            stroke="#ffffff"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+    </span>
+  )
+}
 
 function getTagSet(tags?: string | null): Set<string> {
   if (!tags) return new Set()
@@ -62,6 +148,9 @@ function AdminHomeContent() {
   const searchParams = useSearchParams()
 
   const [videos, setVideos] = useState<VideoItem[]>([])
+  const [availableHosts, setAvailableHosts] = useState<string[]>([])
+  const [statusMap, setStatusMap] = useState<Record<number, ServerStatusItem[]>>({})
+  const [checkingStatuses, setCheckingStatuses] = useState(false)
   const [loading, setLoading] = useState(true)
   const [dbError, setDbError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -78,13 +167,31 @@ function AdminHomeContent() {
   const fetchVideos = async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/videos')
-      const data = await res.json()
-      if (!res.ok) {
-        setDbError(data?.error || `HTTP ${res.status} error from /api/videos`)
+      const [vidRes, apiRes] = await Promise.all([
+        fetch('/api/videos'),
+        fetch('/api/host-apis'),
+      ])
+
+      const data = await vidRes.json()
+      if (!vidRes.ok) {
+        setDbError(data?.error || `HTTP ${vidRes.status} error from /api/videos`)
       } else if (Array.isArray(data)) {
         setVideos(data)
         setDbError(null)
+      }
+
+      if (apiRes.ok) {
+        const apiData = await apiRes.json()
+        if (Array.isArray(apiData)) {
+          const activeHostList = Array.from(
+            new Set(
+              (apiData as HostApiItem[])
+                .filter((a) => a.is_active && a.host_type && a.host_type.toLowerCase() !== 'myvidster')
+                .map((a) => a.host_type.toLowerCase())
+            )
+          ).sort((a, b) => getHostOrderRank(a) - getHostOrderRank(b))
+          setAvailableHosts(activeHostList)
+        }
       }
     } catch (e) {
       console.error('Fetch Videos Error:', e)
@@ -118,6 +225,42 @@ function AdminHomeContent() {
   const safePage = Math.min(currentPage, totalPages)
   const startIndex = (safePage - 1) * ITEMS_PER_PAGE
   const paginatedVideos = filteredVideos.slice(startIndex, startIndex + ITEMS_PER_PAGE)
+
+  const runBatchStatusCheck = async (targetVideos: VideoItem[], force = false) => {
+    if (targetVideos.length === 0) return
+    setCheckingStatuses(true)
+    const CHUNK_SIZE = 8
+    for (let i = 0; i < targetVideos.length; i += CHUNK_SIZE) {
+      const chunk = targetVideos.slice(i, i + CHUNK_SIZE).map((v) => ({
+        id: v.id,
+        video_url: v.video_url,
+      }))
+      try {
+        const res = await fetch('/api/video-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'batch_check', items: chunk, force }),
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (data?.results) {
+            setStatusMap((prev) => ({ ...prev, ...data.results }))
+          }
+        }
+      } catch {
+        // continue next chunk
+      }
+    }
+    setCheckingStatuses(false)
+  }
+
+  useEffect(() => {
+    if (loading || paginatedVideos.length === 0) return
+    const unchecked = paginatedVideos.filter((v) => !statusMap[v.id])
+    if (unchecked.length > 0) {
+      runBatchStatusCheck(unchecked, false)
+    }
+  }, [loading, safePage, categoryFilter, searchQuery, videos])
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) =>
@@ -178,18 +321,30 @@ function AdminHomeContent() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleSelectPage}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition cursor-pointer"
-          >
-            {allOnPageSelected ? (
-              <CheckSquare className="w-3.5 h-3.5 text-[#EE6C4D]" />
-            ) : (
-              <Square className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
-            )}
-            {allOnPageSelected ? 'Deselect Page' : 'Select All'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={checkingStatuses || paginatedVideos.length === 0}
+              onClick={() => runBatchStatusCheck(paginatedVideos, true)}
+              title="Re-check Live Host Status"
+              className="p-2 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingStatuses ? 'animate-spin text-[#EE6C4D]' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSelectPage}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition cursor-pointer"
+            >
+              {allOnPageSelected ? (
+                <CheckSquare className="w-3.5 h-3.5 text-[#EE6C4D]" />
+              ) : (
+                <Square className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+              )}
+              {allOnPageSelected ? 'Deselect Page' : 'Select All'}
+            </button>
+          </div>
         </div>
 
         {/* Collection Filter Pills */}
@@ -260,6 +415,16 @@ function AdminHomeContent() {
             {paginatedVideos.map((video) => {
               const isSelected = selectedIds.includes(video.id)
               const cat = getCategory(video)
+              const checkedServers = statusMap[video.id]
+
+              const hostTypesToDisplay = Array.from(
+                new Set([
+                  ...availableHosts,
+                  ...(checkedServers || [])
+                    .map((s) => s.hostType.toLowerCase())
+                    .filter((t) => t && t !== 'unknown'),
+                ])
+              ).sort((a, b) => getHostOrderRank(a) - getHostOrderRank(b))
 
               return (
                 <div
@@ -307,6 +472,28 @@ function AdminHomeContent() {
                         </span>
                       )}
                     </div>
+
+                    {/* Vertical Host Status Indicators (right side, below GAY/BM and above duration) */}
+                    {hostTypesToDisplay.length > 0 && (
+                      <div className="absolute top-7 right-1.5 flex flex-col gap-[3px] z-10 pointer-events-none">
+                        {hostTypesToDisplay.map((hostType) => {
+                          let state: 'live' | 'dead' | 'checking' = 'checking'
+                          if (checkedServers) {
+                            const matching = checkedServers.filter(
+                              (s) => s.hostType.toLowerCase() === hostType
+                            )
+                            if (matching.some((m) => m.active === true)) {
+                              state = 'live'
+                            } else {
+                              state = 'dead'
+                            }
+                          }
+                          return (
+                            <HostLogoBadge key={hostType} hostType={hostType} state={state} />
+                          )
+                        })}
+                      </div>
+                    )}
 
                     <span className="video-duration">{video.duration || 'HD'}</span>
                   </div>
@@ -437,6 +624,7 @@ function AdminHomeContent() {
         initialTab={modalTab}
         onSuccess={() => {
           setSelectedIds([])
+          setStatusMap({})
           fetchVideos()
         }}
       />

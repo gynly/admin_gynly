@@ -3,6 +3,9 @@ import { supabase } from '../../../utils/supabase'
 
 export const dynamic = 'force-dynamic'
 
+const statusCache = globalThis.__adminStatusCache || (globalThis.__adminStatusCache = new Map())
+const STATUS_CACHE_TTL_MS = 5 * 60 * 1000
+
 const DEFAULT_DOMAINS = {
   vidara: 'https://vidara.so',
   byse: 'https://byse.sx',
@@ -72,6 +75,7 @@ function extractReturnedFilecode(res, excludeNumericId = false) {
   const candidates = [
     Array.isArray(res.data) ? res.data[0] : res.data,
     Array.isArray(res.result) ? res.result[0] : res.result,
+    Array.isArray(res.file) ? res.file[0] : res.file,
     Array.isArray(res.files) ? res.files[0] : res.files,
     res,
   ]
@@ -159,6 +163,97 @@ function detectHostType(url, knownHostnames) {
   return 'unknown'
 }
 
+async function checkSingleServerStatus(url, knownHostnames, apiByType, useCache = false) {
+  const hostType = detectHostType(url, knownHostnames)
+  const candidates = extractFileCodeCandidates(url)
+  const primaryCode = candidates[0] || ''
+  const apiRow = apiByType[hostType]
+
+  if (candidates.length === 0 || !apiRow?.api_key) {
+    return {
+      url,
+      hostType,
+      filecode: primaryCode,
+      active: null,
+      statusText: !apiRow ? 'No active API' : 'Invalid URL',
+    }
+  }
+
+  const cacheKey = `${hostType}:${primaryCode}`
+  if (useCache) {
+    const cached = statusCache.get(cacheKey)
+    if (cached && Date.now() - cached.ts < STATUS_CACHE_TTL_MS) {
+      return { ...cached.data, url }
+    }
+  }
+
+  let result = null
+
+  try {
+    if (hostType === 'vidara') {
+      const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
+      for (const code of candidates) {
+        const res = await fetch(
+          `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(code)}`,
+          { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+        ).then((r) => r.json())
+
+        const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
+        const isActive = Boolean(
+          info &&
+          (info.filecode || info.title || info.video_title || Number(info.size || info.length || info.video_length || 0) > 0) &&
+          res?.status !== 404
+        )
+        if (isActive) {
+          result = { url, hostType, filecode: code, active: true, statusText: 'Active' }
+          break
+        }
+      }
+      if (!result) {
+        result = { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
+      }
+    } else {
+      const base = apiRow.base_url.replace(/\/+$/, '')
+      for (const code of candidates) {
+        const res = await fetch(
+          `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(code)}`,
+          { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+        ).then((r) => r.json())
+
+        const rawRes = res?.result
+        const info = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[code] || rawRes
+        const isActive = Boolean(
+          res?.status === 200 &&
+          info &&
+          (info.file_code ||
+            info.filecode ||
+            info.file_title ||
+            info.title ||
+            Number(info.file_length || info.length || info.file_size || 0) > 0)
+        )
+        if (isActive) {
+          result = { url, hostType, filecode: code, active: true, statusText: 'Active' }
+          break
+        }
+      }
+      if (!result) {
+        result = { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
+      }
+    }
+  } catch {
+    result = {
+      url,
+      hostType,
+      filecode: primaryCode,
+      active: false,
+      statusText: 'Unreachable',
+    }
+  }
+
+  statusCache.set(cacheKey, { data: result, ts: Date.now() })
+  return result
+}
+
 function isLikelyStreamUrl(u) {
   if (!u || typeof u !== 'string' || !u.startsWith('http')) return false
   const lower = u.toLowerCase()
@@ -171,7 +266,6 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
   const filecode = candidates[0] || ''
   if (!filecode) return ''
 
-  // 1. Try Vidara stream & info endpoints
   if (sourceHostType === 'vidara') {
     if (sourceApi?.api_key) {
       try {
@@ -228,7 +322,6 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
     }
   }
 
-  // 2. Try Byse / Lulu / VOE / Dood / Custom info & direct endpoints across code candidates
   if (sourceApi?.api_key && sourceApi?.base_url) {
     const base = sourceApi.base_url.replace(/\/+$/, '')
     for (const code of candidates) {
@@ -261,7 +354,6 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
     }
   }
 
-  // 3. Fallback: try scraping raw .mp4 / .m3u8 from the active embed page HTML
   if (isSafePublicUrl(activeUrl)) {
     try {
       const html = await fetch(activeUrl, {
@@ -431,7 +523,6 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     }
   }
 
-  // DoodStream, LuluStream & Custom XFS Hosts
   const [infoRes, encRes] = await Promise.all([
     fetch(`${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
       signal: AbortSignal.timeout(4000),
@@ -526,77 +617,7 @@ export async function GET(request) {
     }
 
     const servers = await Promise.all(
-      urlList.map(async (url) => {
-        const hostType = detectHostType(url, knownHostnames)
-        const candidates = extractFileCodeCandidates(url)
-        const primaryCode = candidates[0] || ''
-        const apiRow = apiByType[hostType]
-
-        if (candidates.length === 0 || !apiRow?.api_key) {
-          return {
-            url,
-            hostType,
-            filecode: primaryCode,
-            active: null,
-            statusText: !apiRow ? 'No active API' : 'Invalid URL',
-          }
-        }
-
-        try {
-          if (hostType === 'vidara') {
-            const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
-            for (const code of candidates) {
-              const res = await fetch(
-                `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(code)}`,
-                { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-              ).then((r) => r.json())
-
-              const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
-              const isActive = Boolean(
-                info &&
-                (info.filecode || info.title || info.video_title || Number(info.size || info.length || info.video_length || 0) > 0) &&
-                res?.status !== 404
-              )
-              if (isActive) {
-                return { url, hostType, filecode: code, active: true, statusText: 'Active' }
-              }
-            }
-            return { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
-          }
-
-          const base = apiRow.base_url.replace(/\/+$/, '')
-          for (const code of candidates) {
-            const res = await fetch(
-              `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(code)}`,
-              { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-            ).then((r) => r.json())
-
-            const rawRes = res?.result
-            const info = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[code] || rawRes
-            const isActive = Boolean(
-              res?.status === 200 &&
-              info &&
-              (info.file_code ||
-                info.filecode ||
-                info.file_title ||
-                info.title ||
-                Number(info.file_length || info.length || info.file_size || 0) > 0)
-            )
-            if (isActive) {
-              return { url, hostType, filecode: code, active: true, statusText: 'Active' }
-            }
-          }
-          return { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
-        } catch {
-          return {
-            url,
-            hostType,
-            filecode: primaryCode,
-            active: false,
-            statusText: 'Unreachable',
-          }
-        }
-      })
+      urlList.map((url) => checkSingleServerStatus(url, knownHostnames, apiByType, false))
     )
 
     return NextResponse.json({ servers })
@@ -608,6 +629,55 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json()
+
+    // Batch status check for Uploaded Videos cards
+    if (body.action === 'batch_check') {
+      const items = Array.isArray(body.items) ? body.items : []
+      const force = Boolean(body.force)
+
+      if (items.length === 0) {
+        return NextResponse.json({ results: {} })
+      }
+
+      const [domainsRes, apisRes] = await Promise.all([
+        supabase.from('host_domains').select('domain, host_type'),
+        supabase.from('host_apis').select('host_type, api_key, base_url, is_active'),
+      ])
+
+      const knownHostnames = {}
+      for (const row of domainsRes.data || []) {
+        try {
+          const host = new URL((row.domain || '').trim()).hostname.toLowerCase()
+          knownHostnames[host] = (row.host_type || '').toLowerCase()
+        } catch {
+          // ignore
+        }
+      }
+
+      const apiByType = {}
+      for (const api of apisRes.data || []) {
+        const t = (api.host_type || '').toLowerCase()
+        if (api.is_active && !apiByType[t]) apiByType[t] = api
+      }
+
+      const results = {}
+      await Promise.all(
+        items.map(async (item) => {
+          const urls = String(item.video_url || '')
+            .split(',')
+            .map((u) => u.trim())
+            .filter(Boolean)
+
+          const servers = await Promise.all(
+            urls.map((u) => checkSingleServerStatus(u, knownHostnames, apiByType, !force))
+          )
+          results[item.id] = servers
+        })
+      )
+
+      return NextResponse.json({ results })
+    }
+
     const {
       videoId,
       currentVideoUrl = '',
