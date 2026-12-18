@@ -184,7 +184,6 @@ function downloadWithCurl(directUrl, referer = '', cookieHeader = '') {
   const res = spawnSync('curl', args, { stdio: 'inherit' })
   if (res.status !== 0 || getValidFileSize('video.mp4') <= 50000) return false
 
-  // Ensure it's not an HTML error page saved as .mp4
   const head = fs.readFileSync('video.mp4').subarray(0, 200).toString('utf8').toLowerCase()
   if (head.includes('<html') || head.includes('<!doctype')) {
     cleanupLocalFiles()
@@ -288,7 +287,6 @@ async function extractViaPlaywright(embedUrl) {
     await page.goto(embedUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {})
     await page.waitForTimeout(2500)
 
-    // Click center & common play buttons across frames to trigger player
     if (foundStreams.length === 0) {
       await page.mouse.click(640, 360).catch(() => {})
       await page.waitForTimeout(1200)
@@ -309,7 +307,6 @@ async function extractViaPlaywright(embedUrl) {
       await page.waitForTimeout(4500)
     }
 
-    // Check DOM <video> and <source> tags across all frames
     for (const frame of page.frames()) {
       try {
         const srcs = await frame.evaluate(() =>
@@ -326,7 +323,6 @@ async function extractViaPlaywright(embedUrl) {
     const cookies = await context.cookies().catch(() => [])
     const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
 
-    // Prefer master m3u8 / m3u8 / mp4
     foundStreams.sort((a, b) => {
       const score = (u) =>
         u.includes('master.m3u8') ? 3 : u.includes('.m3u8') ? 2 : u.includes('.mp4') ? 1 : 0
@@ -349,7 +345,6 @@ async function extractViaHtmlAndApi(embedUrl) {
   let currentUrl = embedUrl
   const candidates = []
 
-  // Try Vidara /api/stream directly if URL looks like vidara
   const codeMatch = embedUrl.match(/(?:\/e\/|\/v\/|\/)([a-zA-Z0-9_-]{8,})/i)
   const filecode = codeMatch?.[1] || ''
   if (filecode && (embedUrl.includes('vidara') || embedUrl.includes('giobeqw'))) {
@@ -426,7 +421,6 @@ async function extractViaHtmlAndApi(embedUrl) {
 }
 
 async function acquireVideoFile() {
-  // Manual 1DM raw link mode
   if (MANUAL_RAW_URL) {
     const ref = SOURCE_URLS[0] || ''
     if (downloadStreamCandidate(MANUAL_RAW_URL, ref)) return true
@@ -437,23 +431,19 @@ async function acquireVideoFile() {
     throw new Error('No source embed URL or manual raw link provided.')
   }
 
-  // Layer 4: try primary active embed URL, then automatically fall back through alternate active embed URLs
   for (const embedUrl of SOURCE_URLS) {
     console.log(`\n=== Trying active source: ${embedUrl} ===`)
 
-    // Layer 1: yt-dlp native extractor
     if (downloadWithYtDlp(embedUrl, embedUrl)) {
       console.log('Success via Layer 1 (yt-dlp)!')
       return true
     }
 
-    // Layer 2: Playwright headless Chromium network sniffer
     if (await extractViaPlaywright(embedUrl)) {
       console.log('Success via Layer 2 (Playwright)!')
       return true
     }
 
-    // Layer 3: HTML / Packed-JS / Base64 / Host stream API fallback
     if (await extractViaHtmlAndApi(embedUrl)) {
       console.log('Success via Layer 3 (HTML/Unpacker/API)!')
       return true
@@ -484,6 +474,7 @@ function extractReturnedFilecode(res) {
   const candidates = [
     Array.isArray(res.data) ? res.data[0] : res.data,
     Array.isArray(res.result) ? res.result[0] : res.result,
+    Array.isArray(res.file) ? res.file[0] : res.file,
     Array.isArray(res.files) ? res.files[0] : res.files,
     res,
   ]
@@ -596,7 +587,7 @@ async function uploadToTargetHost(apiRow, activeDomain) {
   } else {
     curlArgs.push('-F', `key=${key}`)
   }
-  if (VIDEO_TITLE && (hostType === 'lulu' || hostType === 'byse')) {
+  if (VIDEO_TITLE && (hostType === 'lulu' || hostType === 'byse' || hostType === 'voe')) {
     curlArgs.push('-F', `file_title=${VIDEO_TITLE}`)
   }
   curlArgs.push('-F', 'file=@video.mp4', uploadUrl)
@@ -611,7 +602,6 @@ async function uploadToTargetHost(apiRow, activeDomain) {
 
   let newFilecode = extractReturnedFilecode(uploadJson)
   if (!newFilecode) {
-    // Some hosts return HTML or plain text containing filecode
     const fallbackMatch = rawUploadOut.match(/name=["']fn["'][^>]*>([^<]+)</i)
     if (fallbackMatch?.[1]) newFilecode = fallbackMatch[1].trim()
   }
@@ -620,7 +610,6 @@ async function uploadToTargetHost(apiRow, activeDomain) {
     throw new Error(`Upload to ${hostType} did not return filecode: ${rawUploadOut.slice(0, 300)}`)
   }
 
-  // Rename & check file info for full embed URL
   let infoObj = null
   if (hostType === 'vidara') {
     if (VIDEO_TITLE) {
