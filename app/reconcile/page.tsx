@@ -220,7 +220,6 @@ export default function ReconcilePage() {
     )
   }
 
-  // Compute live counts & missing recoverable counts per host (based ONLY on published Supabase videos)
   const hostStats = activeHosts.map((hostType) => {
     let liveCount = 0
     let missingRecoverableCount = 0
@@ -288,15 +287,158 @@ export default function ReconcilePage() {
     )
   })
 
+  const refreshVideoStatus = async (vidId: number, videoUrl: string) => {
+    try {
+      const checkRes = await fetch('/api/video-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'batch_check',
+          items: [{ id: vidId, video_url: videoUrl }],
+          force: true,
+        }),
+      })
+      if (checkRes.ok) {
+        const checkData = await checkRes.json()
+        if (checkData?.results?.[vidId]) {
+          setStatusMap((prev) => ({ ...prev, [vidId]: checkData.results[vidId] }))
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const processSingleReconcileTask = async (task: {
     video: VideoItem
     sourceUrls: string
     targetHosts: string[]
   }) => {
     const vidId = task.video.id
+    let latestVideoUrl = task.video.video_url
+    const syncedViaRemote: string[] = []
+    const remainingRunnerTargets: string[] = []
+
+    // STEP 1: Try Fast Remote Upload (/upload/url) first for each target host
+    for (const targetHost of task.targetHosts) {
+      if (stopRequestedRef.current) {
+        remainingRunnerTargets.push(targetHost)
+        continue
+      }
+
+      setJobStates((prev) => ({
+        ...prev,
+        [vidId]: {
+          status: 'in_progress',
+          stepName: `Step 1: Remote upload to ${targetHost.toUpperCase()}...`,
+        },
+      }))
+
+      try {
+        const step1Res = await fetch('/api/video-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoId: vidId,
+            sourceUrls: task.sourceUrls,
+            targetHostType: targetHost,
+            title: task.video.title,
+          }),
+        })
+        const step1Data = await step1Res.json().catch(() => ({}))
+
+        if (step1Res.ok && step1Data?.newEmbedUrl) {
+          syncedViaRemote.push(targetHost)
+          if (step1Data.updatedVideoUrl) {
+            latestVideoUrl = step1Data.updatedVideoUrl
+            setVideos((prev) =>
+              prev.map((v) => (v.id === vidId ? { ...v, video_url: latestVideoUrl } : v))
+            )
+          }
+          continue
+        }
+
+        if (step1Res.ok && step1Data?.pendingTransfer && step1Data?.transferCode) {
+          const transferCode = String(step1Data.transferCode)
+          let resolvedViaPoll = false
+
+          for (let attempt = 0; attempt < 25; attempt++) {
+            await new Promise((r) => setTimeout(r, 3000))
+            const pollParams = new URLSearchParams({
+              checkUpload: '1',
+              hostType: targetHost,
+              filecode: transferCode,
+              title: task.video.title,
+            })
+            const pollRes = await fetch(`/api/video-status?${pollParams.toString()}`).catch(() => null)
+            if (!pollRes || !pollRes.ok) continue
+
+            const pollData = await pollRes.json().catch(() => ({}))
+            if (pollData.failed) break
+
+            setJobStates((prev) => ({
+              ...prev,
+              [vidId]: {
+                status: 'in_progress',
+                stepName: `Step 1: ${targetHost.toUpperCase()} transferring (${pollData.progress || 0}%)...`,
+              },
+            }))
+
+            if (pollData.embedUrl && pollData.filecode && !/^ru[a-z0-9_-]+$/i.test(pollData.filecode)) {
+              const saveRes = await fetch('/api/video-status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'save_embed_url',
+                  videoId: vidId,
+                  targetHostType: targetHost,
+                  embedUrl: pollData.embedUrl,
+                }),
+              })
+              const saveData = await saveRes.json().catch(() => ({}))
+              if (saveRes.ok && saveData.updatedVideoUrl) {
+                latestVideoUrl = saveData.updatedVideoUrl
+                setVideos((prev) =>
+                  prev.map((v) => (v.id === vidId ? { ...v, video_url: latestVideoUrl } : v))
+                )
+                syncedViaRemote.push(targetHost)
+                resolvedViaPoll = true
+                break
+              }
+            }
+          }
+
+          if (resolvedViaPoll) continue
+        }
+      } catch {
+        // fall through to Runner fallback
+      }
+
+      remainingRunnerTargets.push(targetHost)
+    }
+
+    if (syncedViaRemote.length > 0) {
+      await refreshVideoStatus(vidId, latestVideoUrl)
+    }
+
+    if (remainingRunnerTargets.length === 0) {
+      setJobStates((prev) => ({
+        ...prev,
+        [vidId]: {
+          status: 'done',
+          stepName: `Synced via Remote (${syncedViaRemote.join(', ').toUpperCase()})`,
+        },
+      }))
+      return
+    }
+
+    // STEP 2: Fallback to GitHub Runner Relay for remaining targets
     setJobStates((prev) => ({
       ...prev,
-      [vidId]: { status: 'dispatching', stepName: 'Dispatching to GitHub Runner...' },
+      [vidId]: {
+        status: 'dispatching',
+        stepName: `Step 2: Dispatching ${remainingRunnerTargets.join(', ').toUpperCase()} to Runner...`,
+      },
     }))
 
     try {
@@ -306,7 +448,7 @@ export default function ReconcilePage() {
         body: JSON.stringify({
           videoId: vidId,
           sourceUrls: task.sourceUrls,
-          targetHostType: task.targetHosts.join(','),
+          targetHostType: remainingRunnerTargets.join(','),
           title: task.video.title,
         }),
       })
@@ -329,7 +471,6 @@ export default function ReconcilePage() {
         [vidId]: { status: 'queued', stepName: 'Queued on GitHub Runner...' },
       }))
 
-      // Poll GitHub Runner until completed (max ~25 mins)
       for (let attempt = 0; attempt < 300; attempt++) {
         await new Promise((r) => setTimeout(r, 5000))
 
@@ -353,41 +494,23 @@ export default function ReconcilePage() {
           continue
         }
 
-        // Completed!
-        const nextUrl = pollData.updatedVideoUrl || task.video.video_url
+        const nextUrl = pollData.updatedVideoUrl || latestVideoUrl
         if (pollData.updatedVideoUrl) {
+          latestVideoUrl = pollData.updatedVideoUrl
           setVideos((prev) =>
             prev.map((v) => (v.id === vidId ? { ...v, video_url: pollData.updatedVideoUrl } : v))
           )
         }
 
-        // Re-check this video's host statuses so the Host Blocks update live
-        try {
-          const checkRes = await fetch('/api/video-status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'batch_check',
-              items: [{ id: vidId, video_url: nextUrl }],
-              force: true,
-            }),
-          })
-          if (checkRes.ok) {
-            const checkData = await checkRes.json()
-            if (checkData?.results?.[vidId]) {
-              setStatusMap((prev) => ({ ...prev, [vidId]: checkData.results[vidId] }))
-            }
-          }
-        } catch {
-          // ignore
-        }
+        await refreshVideoStatus(vidId, nextUrl)
 
         if (pollData.conclusion === 'success') {
+          const allSynced = [...syncedViaRemote, ...remainingRunnerTargets]
           setJobStates((prev) => ({
             ...prev,
             [vidId]: {
               status: 'done',
-              stepName: `Synced (${task.targetHosts.join(', ').toUpperCase()})`,
+              stepName: `Synced (${allSynced.join(', ').toUpperCase()})`,
               htmlUrl: pollData.htmlUrl,
             },
           }))
@@ -480,7 +603,7 @@ export default function ReconcilePage() {
               Reconcile Hosts
             </h1>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
-              Balance all active hosts across your {videos.length} published videos
+              Tries fast Remote Upload first, then GitHub Runner Relay across {videos.length} published videos
             </p>
           </div>
 
@@ -747,7 +870,7 @@ export default function ReconcilePage() {
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
                 <span>
-                  {isReconciling ? 'Reconciling via GitHub Runner...' : 'Reconcile Run Complete'}
+                  {isReconciling ? 'Reconciling (Remote → Runner)...' : 'Reconcile Run Complete'}
                 </span>
                 <span>
                   {reconcileSummary.done} / {reconcileSummary.total}

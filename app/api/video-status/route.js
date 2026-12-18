@@ -14,6 +14,9 @@ const DEFAULT_DOMAINS = {
   dood: 'https://dood.to',
 }
 
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+
 function deriveFallbackDomain(hostType, baseUrl = '') {
   if (DEFAULT_DOMAINS[hostType]) return DEFAULT_DOMAINS[hostType]
   if (baseUrl) {
@@ -30,6 +33,19 @@ function deriveFallbackDomain(hostType, baseUrl = '') {
 
 function isTransferCode(code) {
   return /^ru[a-z0-9_-]+$/i.test(String(code || '').trim())
+}
+
+function isDecoyOrAdUrl(u) {
+  if (!u || typeof u !== 'string') return true
+  const lower = u.toLowerCase()
+  return (
+    lower.includes('test-videos.co.uk') ||
+    lower.includes('big_buck_bunny') ||
+    lower.includes('bigbuckbunny') ||
+    /(doubleclick|googlesyndication|adservice|popads|exoclick|juicyads|trafficjunky|vast|ima3)/i.test(
+      lower
+    )
+  )
 }
 
 function unwrapItem(res, preferredCode = '') {
@@ -223,6 +239,45 @@ function detectHostType(url, knownHostnames) {
   return 'unknown'
 }
 
+async function mergeAndSaveVideoUrl(videoId, targetHostType, newEmbedUrl, knownHostnames) {
+  const { data: row, error: fetchErr } = await supabase
+    .from('videos')
+    .select('id, video_url')
+    .eq('id', videoId)
+    .single()
+
+  if (fetchErr) throw fetchErr
+
+  const existingUrls = String(row?.video_url || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean)
+
+  let replaced = false
+  const mergedUrls = existingUrls.map((u) => {
+    const t = detectHostType(u, knownHostnames)
+    if (!replaced && t === targetHostType) {
+      replaced = true
+      return newEmbedUrl
+    }
+    return u
+  })
+
+  if (!replaced) {
+    if (targetHostType === 'vidara') mergedUrls.unshift(newEmbedUrl)
+    else mergedUrls.push(newEmbedUrl)
+  }
+
+  const updatedVideoUrl = mergedUrls.join(',')
+  const { error: dbErr } = await supabase
+    .from('videos')
+    .update({ video_url: updatedVideoUrl })
+    .eq('id', videoId)
+
+  if (dbErr) throw dbErr
+  return updatedVideoUrl
+}
+
 async function checkSingleServerStatus(url, knownHostnames, apiByType, useCache = false) {
   const hostType = detectHostType(url, knownHostnames)
   const candidates = extractFileCodeCandidates(url)
@@ -325,15 +380,66 @@ async function checkSingleServerStatus(url, knownHostnames, apiByType, useCache 
 
 function isLikelyStreamUrl(u) {
   if (!u || typeof u !== 'string' || !u.startsWith('http')) return false
+  if (isDecoyOrAdUrl(u)) return false
   const lower = u.toLowerCase()
   if (/\.(jpg|jpeg|png|webp|gif|svg|css|js|woff|vtt|srt)(\?|$)/i.test(lower)) return false
   return /\.(mp4|m3u8|webm|mov|mkv)(\?|$)/i.test(lower) || lower.includes('/hls/') || lower.includes('master.m3u8')
 }
 
-async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
+function decodeVoeJsonPayload(encoded) {
+  if (!encoded || typeof encoded !== 'string') return null
+  try {
+    // Step 1: ROT13 on letters
+    let step1 = encoded.replace(/[a-zA-Z]/g, (c) =>
+      String.fromCharCode((c <= 'Z' ? 90 : 122) >= (c = c.charCodeAt(0) + 13) ? c : c - 26)
+    )
+    // Step 2: Replace delimiter tokens and strip underscores
+    for (const tok of ['@$', '^^', '~@', '%?', '*~', '!!', '#_']) {
+      step1 = step1.split(tok).join('_')
+    }
+    step1 = step1.replace(/_/g, '')
+    // Step 3: Base64 decode
+    const step3 = Buffer.from(step1, 'base64').toString('utf8')
+    // Step 4: Shift -3 and reverse
+    let step4 = ''
+    for (let i = 0; i < step3.length; i++) {
+      step4 += String.fromCharCode(step3.charCodeAt(i) - 3)
+    }
+    const reversed = step4.split('').reverse().join('')
+    // Step 5: Base64 decode + JSON.parse
+    const jsonStr = Buffer.from(reversed, 'base64').toString('utf8')
+    const parsed = JSON.parse(jsonStr)
+    const hit = parsed?.source || parsed?.direct_access_url || parsed?.file || parsed?.hls
+    if (typeof hit === 'string' && isLikelyStreamUrl(hit)) {
+      return hit
+    }
+  } catch {
+    // ignore if format changed
+  }
+  return null
+}
+
+async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targetHostType = '') {
   const candidates = extractFileCodeCandidates(activeUrl)
   const filecode = candidates[0] || ''
   if (!filecode) return ''
+
+  // Confirmed FileHost native /upload/url extractors:
+  // - VOE: https://voe.sx/e/{code}
+  // - Vidara: https://{domain}/{code} (WITHOUT /e/)
+  if (targetHostType === 'filehost') {
+    if (sourceHostType === 'voe') {
+      return `https://voe.sx/e/${filecode}`
+    }
+    if (sourceHostType === 'vidara') {
+      try {
+        const origin = new URL(activeUrl).origin
+        return `${origin}/${filecode}`
+      } catch {
+        return `https://vidara.so/${filecode}`
+      }
+    }
+  }
 
   if (sourceHostType === 'vidara') {
     if (sourceApi?.api_key) {
@@ -344,7 +450,15 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
           { signal: AbortSignal.timeout(4000), cache: 'no-store' }
         ).then((r) => r.json())
         const info = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
-        const streamCandidates = [info?.direct_url, info?.download_url, info?.mp4_url, info?.video_url, info?.stream_url, info?.file]
+        const streamCandidates = [
+          info?.direct_url,
+          info?.download_url,
+          info?.mp4_url,
+          info?.video_url,
+          info?.streaming_url,
+          info?.stream_url,
+          info?.file,
+        ]
         const hit = streamCandidates.find(isLikelyStreamUrl)
         if (hit) return hit
       } catch {
@@ -366,7 +480,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0',
+            'User-Agent': CHROME_UA,
             Referer: activeUrl,
           },
           body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
@@ -376,6 +490,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
 
         const sourceList = Array.isArray(streamRes?.sources) ? streamRes.sources : []
         const streamCandidates = [
+          streamRes?.streaming_url,
           streamRes?.url,
           streamRes?.stream_url,
           streamRes?.mp4,
@@ -383,7 +498,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
           streamRes?.file,
           ...sourceList.map((s) => s?.url || s?.file || s?.src),
         ]
-        const hit = streamCandidates.find((c) => typeof c === 'string' && c.startsWith('http'))
+        const hit = streamCandidates.find((c) => typeof c === 'string' && isLikelyStreamUrl(c))
         if (hit) return hit
       } catch {
         // try next
@@ -424,21 +539,40 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
   }
 
   if (isSafePublicUrl(activeUrl)) {
-    try {
-      const html = await fetch(activeUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-        },
-        signal: AbortSignal.timeout(4500),
-        cache: 'no-store',
-      }).then((r) => r.text())
+    let currentUrl = activeUrl
+    for (let hop = 0; hop < 3; hop++) {
+      try {
+        const html = await fetch(currentUrl, {
+          headers: { 'User-Agent': CHROME_UA, Referer: activeUrl },
+          signal: AbortSignal.timeout(4500),
+          cache: 'no-store',
+        }).then((r) => r.text())
 
-      const mp4Match = html.match(/(https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?)/i)
-      if (mp4Match?.[1] && isLikelyStreamUrl(mp4Match[1])) {
-        return mp4Match[1].replace(/&amp;/g, '&')
+        // VOE JSON payload decoder
+        const voeJsonMatch = html.match(/<script[^>]+type=["']application\/json["'][^>]*>\s*\[\s*"([^"]{20,})"\s*\]\s*<\/script>/i)
+        if (voeJsonMatch?.[1]) {
+          const decodedVoe = decodeVoeJsonPayload(voeJsonMatch[1])
+          if (decodedVoe) return decodedVoe
+        }
+
+        const mp4Rx = /(https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?)/gi
+        let m
+        while ((m = mp4Rx.exec(html)) !== null) {
+          const cleaned = m[1].replace(/&amp;/g, '&')
+          if (isLikelyStreamUrl(cleaned)) return cleaned
+        }
+
+        const jsRedir =
+          html.match(/window\.location(?:\.href)?\s*=\s*['"](https?:\/\/[^'"]+)['"]/i) ||
+          html.match(/window\.location\.replace\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i)
+        if (jsRedir?.[1] && jsRedir[1] !== currentUrl && isSafePublicUrl(jsRedir[1])) {
+          currentUrl = jsRedir[1]
+          continue
+        }
+        break
+      } catch {
+        break
       }
-    } catch {
-      // blocked or unavailable
     }
   }
 
@@ -529,7 +663,7 @@ async function resolveCustomHostUploadState(baseUrl, key, hostType, rawCode) {
   return { resolvedCode, infoItem, statusItem, encItem }
 }
 
-async function pollUploadStatus(hostType, filecode, title, apiRow) {
+async function pollUploadStatus(hostType, filecode, title, apiRow, activeEmbedDomain = '') {
   if (!apiRow?.api_key || !filecode) {
     return { success: false, ready: false, progress: 0, status: 'unknown', error: 'No active API' }
   }
@@ -574,6 +708,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     return {
       success: true,
       filecode,
+      embedUrl: buildFullEmbedUrl(activeEmbedDomain, hostType, filecode, infoObj, null, base),
       progress: ready ? 100 : progress,
       status: statusText,
       ready,
@@ -643,6 +778,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     return {
       success: true,
       filecode,
+      embedUrl: buildFullEmbedUrl(activeEmbedDomain, hostType, filecode, infoItem, remItem, base),
       progress: ready ? 100 : progress,
       status: statusText,
       ready,
@@ -673,6 +809,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     return {
       success: true,
       filecode,
+      embedUrl: buildFullEmbedUrl(activeEmbedDomain, hostType, filecode, infoItem, null, base),
       progress: ready ? 100 : 35,
       status: ready ? 'ready' : 'processing',
       ready,
@@ -714,9 +851,14 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
     ).catch(() => {})
   }
 
+  const embedUrl = stillTransferring
+    ? ''
+    : buildFullEmbedUrl(activeEmbedDomain, hostType, resolvedCode, infoItem, statusItem, base)
+
   return {
     success: true,
     filecode: resolvedCode,
+    embedUrl,
     infoObj: infoItem,
     statusObj: statusItem,
     progress: ready ? 100 : progress,
@@ -736,15 +878,25 @@ export async function GET(request) {
       const filecode = (searchParams.get('filecode') || '').trim()
       const title = (searchParams.get('title') || '').trim()
 
-      const { data: apiRow } = await supabase
-        .from('host_apis')
-        .select('host_type, api_key, base_url, is_active')
-        .eq('host_type', hostType)
-        .eq('is_active', true)
-        .limit(1)
-        .maybeSingle()
+      const [apiRes, domRes] = await Promise.all([
+        supabase
+          .from('host_apis')
+          .select('host_type, api_key, base_url, is_active')
+          .eq('host_type', hostType)
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('host_domains')
+          .select('domain, host_type, is_active')
+          .eq('host_type', hostType)
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle(),
+      ])
 
-      const statusData = await pollUploadStatus(hostType, filecode, title, apiRow)
+      const activeDomain = (domRes.data?.domain || '').trim().replace(/\/+$/, '')
+      const statusData = await pollUploadStatus(hostType, filecode, title, apiRes.data, activeDomain)
       return NextResponse.json(statusData)
     }
 
@@ -843,10 +995,36 @@ export async function POST(request) {
       return NextResponse.json({ results })
     }
 
+    // Save a resolved embed URL after polling completes
+    if (body.action === 'save_embed_url') {
+      const { videoId, targetHostType, embedUrl } = body
+      if (!videoId || !targetHostType || !embedUrl) {
+        return NextResponse.json({ error: 'Missing videoId, targetHostType, or embedUrl' }, { status: 400 })
+      }
+      const { data: domainRows } = await supabase.from('host_domains').select('domain, host_type')
+      const knownHostnames = {}
+      for (const row of domainRows || []) {
+        try {
+          const host = new URL((row.domain || '').trim()).hostname.toLowerCase()
+          knownHostnames[host] = (row.host_type || '').toLowerCase()
+          knownHostnames[host.replace(/^www\./, '')] = (row.host_type || '').toLowerCase()
+        } catch {
+          // ignore
+        }
+      }
+      const updatedVideoUrl = await mergeAndSaveVideoUrl(
+        videoId,
+        String(targetHostType).toLowerCase().trim(),
+        String(embedUrl).trim(),
+        knownHostnames
+      )
+      return NextResponse.json({ success: true, updatedVideoUrl })
+    }
+
     const {
       videoId,
-      currentVideoUrl = '',
       activeUrl = '',
+      sourceUrls = '',
       sourceHostType = '',
       targetHostType = '',
       manualRawUrl = '',
@@ -904,18 +1082,58 @@ export async function POST(request) {
       }
     } else {
       usedMethod = 'auto'
-      if (!activeUrl) {
+      const candidateSources = Array.from(
+        new Set(
+          [
+            ...String(sourceUrls || '')
+              .split(',')
+              .map((u) => u.trim())
+              .filter(Boolean),
+            activeUrl.trim(),
+          ].filter(Boolean)
+        )
+      )
+
+      if (candidateSources.length === 0) {
         return NextResponse.json(
-          { needsManual: true, error: 'No active source URL found. Paste a direct raw link below.' },
+          { needsRunner: true, error: 'No active source URL found.' },
           { status: 422 }
         )
       }
-      rawMediaUrl = await tryExtractRawStreamUrl(activeUrl, cleanSource, apiByType[cleanSource])
+
+      // Prioritize VOE & Vidara first when target is FileHost (confirmed native remote extractors)
+      const orderedSources = candidateSources
+        .map((url) => ({
+          url,
+          hostType: detectHostType(url, knownHostnames) || cleanSource,
+        }))
+        .sort((a, b) => {
+          if (cleanTarget === 'filehost') {
+            const rank = (t) => (t === 'voe' ? 0 : t === 'vidara' ? 1 : t === 'filehost' ? 9 : 2)
+            return rank(a.hostType) - rank(b.hostType)
+          }
+          return 0
+        })
+
+      for (const src of orderedSources) {
+        if (src.hostType === cleanTarget) continue
+        const extracted = await tryExtractRawStreamUrl(
+          src.url,
+          src.hostType,
+          apiByType[src.hostType],
+          cleanTarget
+        )
+        if (extracted) {
+          rawMediaUrl = extracted
+          break
+        }
+      }
+
       if (!rawMediaUrl) {
         return NextResponse.json(
           {
-            needsManual: true,
-            error: `Could not auto-extract raw link from ${cleanSource.toUpperCase()} embed. Paste the direct MP4/M3U8 link (e.g. from 1DM) below.`,
+            needsRunner: true,
+            error: `Could not auto-extract non-locked raw link for ${cleanTarget.toUpperCase()}.`,
           },
           { status: 422 }
         )
@@ -924,13 +1142,18 @@ export async function POST(request) {
 
     const baseUrl = targetApi.base_url.replace(/\/+$/, '')
     const key = targetApi.api_key.trim()
+    const embedDomain = (
+      activeDomainsByType[cleanTarget] ||
+      deriveFallbackDomain(cleanTarget, baseUrl)
+    ).replace(/\/+$/, '')
+
     let uploadRes = null
     let newFilecode = ''
     let infoObj = null
 
     if (cleanTarget === 'vidara') {
       const endpoint = `${baseUrl}/upload/url?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes)
 
       if (newFilecode && title.trim()) {
@@ -941,7 +1164,7 @@ export async function POST(request) {
       }
     } else if (cleanTarget === 'byse') {
       const endpoint = `${baseUrl}/remote/add?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes)
 
       if (newFilecode) {
@@ -959,7 +1182,7 @@ export async function POST(request) {
       }
     } else if (cleanTarget === 'voe') {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes, true)
 
       if (!newFilecode) {
@@ -991,23 +1214,23 @@ export async function POST(request) {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}${
         title.trim() ? `&new_title=${encodeURIComponent(title.trim())}` : ''
       }`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes)
     } else {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}${
         title.trim() ? `&new_title=${encodeURIComponent(title.trim())}` : ''
       }`
-      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
+      uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes)
 
-      // Resolve remote-upload transfer code (ru...) -> final_file_code before saving to Supabase
+      // Brief check in case transfer resolved immediately (e.g. duplicate)
       if (newFilecode && isTransferCode(newFilecode)) {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const check = await pollUploadStatus(cleanTarget, newFilecode, title.trim(), targetApi)
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const check = await pollUploadStatus(cleanTarget, newFilecode, title.trim(), targetApi, embedDomain)
           if (check.failed) {
             return NextResponse.json(
-              { error: check.error || `${cleanTarget.toUpperCase()} remote transfer failed.` },
-              { status: 400 }
+              { needsRunner: true, error: check.error || `${cleanTarget.toUpperCase()} remote transfer failed.` },
+              { status: 422 }
             )
           }
           if (check.filecode && !isTransferCode(check.filecode)) {
@@ -1015,7 +1238,7 @@ export async function POST(request) {
             infoObj = check.infoObj || null
             break
           }
-          await new Promise((r) => setTimeout(r, 2000))
+          await new Promise((r) => setTimeout(r, 1500))
         }
       }
     }
@@ -1023,31 +1246,25 @@ export async function POST(request) {
     if (!newFilecode) {
       return NextResponse.json(
         {
-          needsManual: usedMethod === 'auto',
+          needsRunner: usedMethod === 'auto',
           error:
             uploadRes?.msg && uploadRes.msg !== 'OK'
               ? uploadRes.msg
-              : uploadRes?.message || uploadRes?.error || `${cleanTarget.toUpperCase()} did not accept that raw URL.`,
+              : uploadRes?.message || uploadRes?.error || `${cleanTarget.toUpperCase()} rejected remote URL.`,
         },
-        { status: 400 }
+        { status: 422 }
       )
     }
 
     if (isTransferCode(newFilecode)) {
-      return NextResponse.json(
-        {
-          pendingTransfer: true,
-          transferCode: newFilecode,
-          error: `${cleanTarget.toUpperCase()} queued transfer (${newFilecode}) and hasn't assigned a final file code yet. Use GitHub Runner Relay to upload directly and save the final link immediately.`,
-        },
-        { status: 202 }
-      )
+      return NextResponse.json({
+        success: true,
+        pendingTransfer: true,
+        targetHostType: cleanTarget,
+        transferCode: newFilecode,
+        usedMethod,
+      })
     }
-
-    const embedDomain = (
-      activeDomainsByType[cleanTarget] ||
-      deriveFallbackDomain(cleanTarget, baseUrl)
-    ).replace(/\/+$/, '')
 
     const newEmbedUrl = buildFullEmbedUrl(
       embedDomain,
@@ -1060,39 +1277,14 @@ export async function POST(request) {
 
     if (!newEmbedUrl) {
       return NextResponse.json(
-        { error: `Could not build a valid embed URL for ${cleanTarget.toUpperCase()}.` },
-        { status: 400 }
+        { needsRunner: true, error: `Could not build a valid embed URL for ${cleanTarget.toUpperCase()}.` },
+        { status: 422 }
       )
     }
 
-    const existingUrls = String(currentVideoUrl || '')
-      .split(',')
-      .map((u) => u.trim())
-      .filter(Boolean)
-
-    let replaced = false
-    const mergedUrls = existingUrls.map((u) => {
-      const t = detectHostType(u, knownHostnames)
-      if (!replaced && t === cleanTarget) {
-        replaced = true
-        return newEmbedUrl
-      }
-      return u
-    })
-
-    if (!replaced) {
-      if (cleanTarget === 'vidara') mergedUrls.unshift(newEmbedUrl)
-      else mergedUrls.push(newEmbedUrl)
-    }
-
-    const updatedVideoUrl = mergedUrls.join(',')
-
+    let updatedVideoUrl = ''
     if (videoId) {
-      const { error: dbErr } = await supabase
-        .from('videos')
-        .update({ video_url: updatedVideoUrl })
-        .eq('id', videoId)
-      if (dbErr) throw dbErr
+      updatedVideoUrl = await mergeAndSaveVideoUrl(videoId, cleanTarget, newEmbedUrl, knownHostnames)
     }
 
     return NextResponse.json({

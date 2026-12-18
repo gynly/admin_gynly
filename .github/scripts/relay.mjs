@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '')
@@ -55,6 +56,19 @@ function isTransferCode(code) {
   return /^ru[a-z0-9_-]+$/i.test(String(code || '').trim())
 }
 
+function isDecoyOrAdUrl(u) {
+  if (!u || typeof u !== 'string') return true
+  const lower = u.toLowerCase()
+  return (
+    lower.includes('test-videos.co.uk') ||
+    lower.includes('big_buck_bunny') ||
+    lower.includes('bigbuckbunny') ||
+    /(doubleclick|googlesyndication|adservice|popads|exoclick|juicyads|trafficjunky|vast|ima3)/i.test(
+      lower
+    )
+  )
+}
+
 function unwrapItem(res, preferredCode = '') {
   if (!res || typeof res !== 'object') return null
   if (Array.isArray(res)) return res[0] || null
@@ -70,8 +84,8 @@ function unwrapItem(res, preferredCode = '') {
   return res
 }
 
-async function sbFetch(path, options = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+async function sbFetch(sbPath, options = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${sbPath}`, {
     ...options,
     headers: {
       apikey: SUPABASE_KEY,
@@ -110,6 +124,13 @@ function cleanupLocalFiles() {
       } catch {
         // ignore
       }
+    }
+  }
+  if (fs.existsSync('hls_tmp')) {
+    try {
+      fs.rmSync('hls_tmp', { recursive: true, force: true })
+    } catch {
+      // ignore
     }
   }
 }
@@ -233,7 +254,7 @@ function downloadWithCurl(directUrl, referer = '', cookieHeader = '') {
 }
 
 function downloadStreamCandidate(streamUrl, referer = '', cookieHeader = '') {
-  if (!streamUrl) return false
+  if (!streamUrl || isDecoyOrAdUrl(streamUrl)) return false
   if (downloadWithYtDlp(streamUrl, referer, cookieHeader)) return true
   if (downloadWithFfmpeg(streamUrl, referer, cookieHeader)) return true
   if (!streamUrl.toLowerCase().includes('.m3u8')) {
@@ -244,11 +265,9 @@ function downloadStreamCandidate(streamUrl, referer = '', cookieHeader = '') {
 
 function isLikelyVideoStream(u) {
   if (!u || typeof u !== 'string' || !u.startsWith('http')) return false
+  if (isDecoyOrAdUrl(u)) return false
   const lower = u.toLowerCase()
   if (/\.(jpg|jpeg|png|webp|gif|svg|css|js|woff|woff2|vtt|srt|ico|json)(\?|$)/i.test(lower)) {
-    return false
-  }
-  if (/(doubleclick|googlesyndication|adservice|popads|exoclick|juicyads|trafficjunky|vast|ima3)/i.test(lower)) {
     return false
   }
   return (
@@ -256,6 +275,184 @@ function isLikelyVideoStream(u) {
     lower.includes('master.m3u8') ||
     lower.includes('/hls/')
   )
+}
+
+function collectCookiesIntoMap(res, cookieMap) {
+  const rawList =
+    typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : res.headers.get('set-cookie')
+      ? [res.headers.get('set-cookie')]
+      : []
+
+  for (const raw of rawList) {
+    const firstPart = String(raw || '').split(';')[0]
+    const eqIdx = firstPart.indexOf('=')
+    if (eqIdx > 0) {
+      const name = firstPart.slice(0, eqIdx).trim()
+      const val = firstPart.slice(eqIdx + 1).trim()
+      if (name) cookieMap.set(name, val)
+    }
+  }
+}
+
+function formatCookieMap(cookieMap) {
+  return Array.from(cookieMap.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ')
+}
+
+// Confirmed FileHost / VE /v/{code} 3-step direct MP4 extractor
+async function extractFileHostDirectMp4(embedUrl) {
+  let watchUrl = embedUrl.trim()
+  try {
+    const parsed = new URL(watchUrl)
+    const watchPath = parsed.pathname.replace(/^\/(?:e|d|f)\//i, '/v/')
+    if (watchPath === parsed.pathname && !watchPath.startsWith('/v/')) {
+      return false
+    }
+    watchUrl = `${parsed.origin}${watchPath}`
+  } catch {
+    return false
+  }
+
+  console.log(`Checking /v/ protected download flow: ${watchUrl}`)
+  const cookieMap = new Map()
+
+  const pageRes = await fetch(watchUrl, {
+    headers: { 'User-Agent': CHROME_UA },
+  }).catch(() => null)
+  if (!pageRes || !pageRes.ok) return false
+
+  collectCookiesIntoMap(pageRes, cookieMap)
+  const html = await pageRes.text().catch(() => '')
+  if (!html) return false
+
+  const csrfMatch = html.match(/var\s+downloadCsrfToken\s*=\s*["']([^"']+)["']/i)
+  const reqUrlMatch = html.match(/var\s+downloadRequestUrl\s*=\s*["']([^"']+)["']/i)
+  const resUrlMatch = html.match(/var\s+downloadResolveUrl\s*=\s*["']([^"']+)["']/i)
+  const actUrlMatch = html.match(/var\s+downloadActionUrl\s*=\s*["']([^"']+)["']/i)
+  const waitMatch = html.match(/var\s+downloadWaitSeconds\s*=\s*(\d+)/i)
+
+  if (!csrfMatch?.[1] || !reqUrlMatch?.[1] || !resUrlMatch?.[1] || !actUrlMatch?.[1]) {
+    return false
+  }
+
+  const csrf = csrfMatch[1]
+  const downloadRequestUrl = reqUrlMatch[1]
+  const downloadResolveUrl = resUrlMatch[1]
+  const downloadActionUrl = actUrlMatch[1]
+  const waitSeconds = Number(waitMatch?.[1] ?? 30)
+
+  const reqHeaders = {
+    'User-Agent': CHROME_UA,
+    Referer: watchUrl,
+    Accept: 'application/json',
+    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    Cookie: formatCookieMap(cookieMap),
+  }
+
+  const reqRes = await fetch(downloadRequestUrl, {
+    method: 'POST',
+    headers: reqHeaders,
+    body: new URLSearchParams({ token: csrf }).toString(),
+  }).catch(() => null)
+  if (!reqRes) return false
+  collectCookiesIntoMap(reqRes, cookieMap)
+
+  const reqJson = await reqRes.json().catch(() => null)
+  if (!reqJson || reqJson.status !== 'ok') {
+    console.log('FileHost download/request rejected:', reqJson)
+    return false
+  }
+
+  let downloadToken = reqJson.ready === true ? reqJson.download_token || '' : ''
+  const requestToken = reqJson.request_token || ''
+
+  if (!downloadToken) {
+    if (!requestToken) return false
+    const actualWait = Math.max(1, Number(reqJson.remaining_seconds ?? waitSeconds) + 1)
+    console.log(`Waiting ${actualWait}s for FileHost download countdown...`)
+    await new Promise((r) => setTimeout(r, actualWait * 1000))
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const resolveRes = await fetch(downloadResolveUrl, {
+        method: 'POST',
+        headers: { ...reqHeaders, Cookie: formatCookieMap(cookieMap) },
+        body: new URLSearchParams({ token: csrf, request_token: requestToken }).toString(),
+      }).catch(() => null)
+      if (!resolveRes) break
+      collectCookiesIntoMap(resolveRes, cookieMap)
+
+      const resolveJson = await resolveRes.json().catch(() => null)
+      if (resolveJson?.status === 'ok' && resolveJson?.ready === true && resolveJson?.download_token) {
+        downloadToken = resolveJson.download_token
+        break
+      }
+      const extraWait = Math.max(2, Number(resolveJson?.remaining_seconds || 2) + 1)
+      await new Promise((r) => setTimeout(r, extraWait * 1000))
+    }
+  }
+
+  if (!downloadToken) {
+    console.log('Failed to obtain FileHost download_token.')
+    return false
+  }
+
+  const actionRes = await fetch(downloadActionUrl, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'User-Agent': CHROME_UA,
+      Referer: watchUrl,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Cookie: formatCookieMap(cookieMap),
+    },
+    body: new URLSearchParams({
+      download_token: downloadToken,
+      token: csrf,
+      download_context: 'inline',
+      pops: '2',
+    }).toString(),
+  }).catch(() => null)
+
+  if (!actionRes) return false
+  const directMp4Url = actionRes.headers.get('location') || ''
+  if (!directMp4Url || !directMp4Url.startsWith('http')) {
+    console.log('FileHost /download/ did not return a Location header. Status:', actionRes.status)
+    return false
+  }
+
+  console.log(`Got FileHost direct MP4 URL! Downloading via curl with CHROME_UA...`)
+  return downloadWithCurl(directMp4Url, watchUrl)
+}
+
+function decodeVoeJsonPayload(encoded) {
+  if (!encoded || typeof encoded !== 'string') return null
+  try {
+    let step1 = encoded.replace(/[a-zA-Z]/g, (c) =>
+      String.fromCharCode((c <= 'Z' ? 90 : 122) >= (c = c.charCodeAt(0) + 13) ? c : c - 26)
+    )
+    for (const tok of ['@$', '^^', '~@', '%?', '*~', '!!', '#_']) {
+      step1 = step1.split(tok).join('_')
+    }
+    step1 = step1.replace(/_/g, '')
+    const step3 = Buffer.from(step1, 'base64').toString('utf8')
+    let step4 = ''
+    for (let i = 0; i < step3.length; i++) {
+      step4 += String.fromCharCode(step3.charCodeAt(i) - 3)
+    }
+    const reversed = step4.split('').reverse().join('')
+    const jsonStr = Buffer.from(reversed, 'base64').toString('utf8')
+    const parsed = JSON.parse(jsonStr)
+    const hit = parsed?.source || parsed?.direct_access_url || parsed?.file || parsed?.hls
+    if (typeof hit === 'string' && isLikelyVideoStream(hit)) {
+      return hit
+    }
+  } catch {
+    // ignore
+  }
+  return null
 }
 
 function unpackDeanEdwards(packedHtml) {
@@ -284,8 +481,121 @@ function unpackDeanEdwards(packedHtml) {
   return unpackedChunks.join('\n')
 }
 
+async function downloadHlsViaPlaywright(context, playlistUrl, initialText = '', referer = '') {
+  try {
+    cleanupLocalFiles()
+    fs.mkdirSync('hls_tmp', { recursive: true })
+
+    const fetchText = async (u) => {
+      const r = await context.request.get(u, {
+        headers: referer ? { Referer: referer, 'User-Agent': CHROME_UA } : { 'User-Agent': CHROME_UA },
+        timeout: 20000,
+      })
+      if (!r.ok()) throw new Error(`HTTP ${r.status()} on ${u}`)
+      return r.text()
+    }
+
+    let currentUrl = playlistUrl
+    let text = initialText || (await fetchText(currentUrl))
+    if (!text.includes('#EXTM3U')) return false
+
+    // If master playlist, pick highest bandwidth variant
+    if (text.includes('#EXT-X-STREAM-INF')) {
+      const lines = text.split(/\r?\n/).map((l) => l.trim())
+      let bestBw = -1
+      let bestUri = ''
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
+          const bwMatch = lines[i].match(/BANDWIDTH=(\d+)/i)
+          const bw = bwMatch ? Number(bwMatch[1]) : 0
+          const nextUri = lines[i + 1]
+          if (nextUri && !nextUri.startsWith('#') && bw >= bestBw) {
+            bestBw = bw
+            bestUri = nextUri
+          }
+        }
+      }
+      if (!bestUri) return false
+      currentUrl = new URL(bestUri, currentUrl).toString()
+      text = await fetchText(currentUrl)
+    }
+
+    const lines = text.split(/\r?\n/)
+    const outLines = []
+    const downloadTasks = []
+    let segIdx = 0
+    let keyIdx = 0
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim()
+      if (!line) continue
+      if (line.startsWith('#EXT-X-KEY') && line.includes('URI="')) {
+        const uriMatch = line.match(/URI="([^"]+)"/)
+        if (uriMatch?.[1]) {
+          const absKey = new URL(uriMatch[1], currentUrl).toString()
+          const localKey = `key_${keyIdx++}.key`
+          downloadTasks.push({ url: absKey, file: path.join('hls_tmp', localKey) })
+          outLines.push(line.replace(uriMatch[1], localKey))
+          continue
+        }
+      }
+      if (line.startsWith('#')) {
+        outLines.push(line)
+        continue
+      }
+      const absSeg = new URL(line, currentUrl).toString()
+      const localSeg = `seg_${String(segIdx++).padStart(5, '0')}.ts`
+      downloadTasks.push({ url: absSeg, file: path.join('hls_tmp', localSeg) })
+      outLines.push(localSeg)
+    }
+
+    if (segIdx === 0) return false
+    console.log(`Browser-side HLS downloading ${downloadTasks.length} files via Playwright context...`)
+
+    const CONCURRENCY = 6
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < downloadTasks.length) {
+        const idx = cursor++
+        const task = downloadTasks[idx]
+        const r = await context.request.get(task.url, {
+          headers: referer ? { Referer: referer, 'User-Agent': CHROME_UA } : { 'User-Agent': CHROME_UA },
+          timeout: 25000,
+        })
+        if (!r.ok()) throw new Error(`Segment HTTP ${r.status()} on ${task.url}`)
+        const buf = await r.body()
+        fs.writeFileSync(task.file, buf)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, downloadTasks.length) }, () => worker()))
+
+    const localM3u8 = path.join('hls_tmp', 'local.m3u8')
+    fs.writeFileSync(localM3u8, outLines.join('\n'))
+
+    const mergeRes = spawnSync(
+      'ffmpeg',
+      ['-y', '-allowed_extensions', 'ALL', '-i', localM3u8, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', 'video.mp4'],
+      { stdio: 'inherit' }
+    )
+    if (mergeRes.status === 0 && getValidFileSize('video.mp4') > 50000) {
+      return true
+    }
+
+    const fallbackMerge = spawnSync(
+      'ffmpeg',
+      ['-y', '-allowed_extensions', 'ALL', '-i', localM3u8, '-c', 'copy', 'video.mp4'],
+      { stdio: 'inherit' }
+    )
+    return fallbackMerge.status === 0 && getValidFileSize('video.mp4') > 50000
+  } catch (err) {
+    console.log('Browser-side HLS download failed:', err.message)
+    cleanupLocalFiles()
+    return false
+  }
+}
+
 async function extractViaPlaywright(embedUrl) {
-  console.log(`Layer 2 (Playwright sniffer) opening: ${embedUrl}`)
+  console.log(`Playwright sniffer opening: ${embedUrl}`)
   const { chromium } = await import('playwright')
   const browser = await chromium.launch({
     headless: true,
@@ -303,6 +613,7 @@ async function extractViaPlaywright(embedUrl) {
     })
 
     const foundStreams = []
+    const hlsTextCache = new Map()
     const recordCandidate = (u, reqHeaders = {}) => {
       if (!isLikelyVideoStream(u)) return
       if (!foundStreams.some((x) => x.url === u)) {
@@ -316,10 +627,21 @@ async function extractViaPlaywright(embedUrl) {
     page.on('request', (req) => {
       recordCandidate(req.url(), req.headers())
     })
-    page.on('response', (res) => {
+    page.on('response', async (res) => {
       const ct = (res.headers()['content-type'] || '').toLowerCase()
       const url = res.url()
       if (ct.includes('mpegurl') || ct.includes('video/mp4') || isLikelyVideoStream(url)) {
+        if (url.toLowerCase().includes('.m3u8') || ct.includes('mpegurl')) {
+          console.log(`[Playwright] ${res.status()} ${url.slice(0, 100)}`)
+          if (res.ok()) {
+            try {
+              const txt = await res.text()
+              if (txt.includes('#EXTM3U')) hlsTextCache.set(url, txt)
+            } catch {
+              // ignore
+            }
+          }
+        }
         recordCandidate(url, res.request().headers())
       }
     })
@@ -373,6 +695,12 @@ async function extractViaPlaywright(embedUrl) {
       if (downloadStreamCandidate(item.url, item.referer, cookieHeader)) {
         return true
       }
+      if (item.url.toLowerCase().includes('.m3u8')) {
+        const cachedTxt = hlsTextCache.get(item.url) || ''
+        if (await downloadHlsViaPlaywright(context, item.url, cachedTxt, item.referer)) {
+          return true
+        }
+      }
     }
     return false
   } finally {
@@ -381,7 +709,7 @@ async function extractViaPlaywright(embedUrl) {
 }
 
 async function extractViaHtmlAndApi(embedUrl) {
-  console.log(`Layer 3 (HTML / Packed-JS / API fallback) checking: ${embedUrl}`)
+  console.log(`Checking HTML / Unpacker / API extractor: ${embedUrl}`)
   let currentUrl = embedUrl
   const candidates = []
 
@@ -397,6 +725,7 @@ async function extractViaHtmlAndApi(embedUrl) {
         }).then((r) => r.json())
 
         const list = [
+          res?.streaming_url,
           res?.url,
           res?.stream_url,
           res?.hls,
@@ -404,7 +733,7 @@ async function extractViaHtmlAndApi(embedUrl) {
           ...(Array.isArray(res?.sources) ? res.sources.map((s) => s?.url || s?.file) : []),
         ]
         for (const u of list) {
-          if (typeof u === 'string' && u.startsWith('http')) candidates.push(u)
+          if (typeof u === 'string' && isLikelyVideoStream(u)) candidates.push(u)
         }
       } catch {
         // continue
@@ -420,6 +749,15 @@ async function extractViaHtmlAndApi(embedUrl) {
       .catch(() => '')
 
     if (!html) break
+
+    // VOE obfuscated JSON payload
+    const voeJsonMatch = html.match(/<script[^>]+type=["']application\/json["'][^>]*>\s*\[\s*"([^"]{20,})"\s*\]\s*<\/script>/i)
+    if (voeJsonMatch?.[1]) {
+      const decodedVoe = decodeVoeJsonPayload(voeJsonMatch[1])
+      if (decodedVoe && !candidates.includes(decodedVoe)) {
+        candidates.unshift(decodedVoe)
+      }
+    }
 
     const unpacked = unpackDeanEdwards(html)
     const decodedB64 = []
@@ -460,7 +798,7 @@ async function extractViaHtmlAndApi(embedUrl) {
   return false
 }
 
-async function acquireVideoFile() {
+async function acquireVideoFile(knownHostnames) {
   if (MANUAL_RAW_URL) {
     const ref = SOURCE_URLS[0] || ''
     if (downloadStreamCandidate(MANUAL_RAW_URL, ref)) return true
@@ -472,21 +810,41 @@ async function acquireVideoFile() {
   }
 
   for (const embedUrl of SOURCE_URLS) {
-    console.log(`\n=== Trying active source: ${embedUrl} ===`)
+    const srcType = detectHostType(embedUrl, knownHostnames)
+    console.log(`\n=== Trying active source (${srcType}): ${embedUrl} ===`)
 
-    if (downloadWithYtDlp(embedUrl, embedUrl)) {
-      console.log('Success via Layer 1 (yt-dlp)!')
-      return true
+    // 1. FileHost / VE /v/ protected direct MP4 flow (fast, no Playwright, no 403)
+    if (srcType === 'filehost' || embedUrl.includes('filehost')) {
+      if (await extractFileHostDirectMp4(embedUrl)) {
+        console.log('Success via FileHost /v/ Direct MP4 Downloader!')
+        return true
+      }
     }
 
-    if (await extractViaPlaywright(embedUrl)) {
-      console.log('Success via Layer 2 (Playwright)!')
-      return true
-    }
-
+    // 2. Fast API / VOE JSON / HTML extractor (handles Vidara streaming_url + VOE payload)
     if (await extractViaHtmlAndApi(embedUrl)) {
-      console.log('Success via Layer 3 (HTML/Unpacker/API)!')
+      console.log('Success via HTML / API / VOE Extractor!')
       return true
+    }
+
+    // 3. Direct yt-dlp
+    if (downloadWithYtDlp(embedUrl, embedUrl)) {
+      console.log('Success via yt-dlp!')
+      return true
+    }
+
+    // 4. Playwright sniffer + Browser-side HLS segment fallback
+    if (await extractViaPlaywright(embedUrl)) {
+      console.log('Success via Playwright!')
+      return true
+    }
+
+    // 5. Generic /v/ direct download check for any custom VE-based host
+    if (srcType !== 'filehost' && !['vidara', 'byse', 'voe', 'dood', 'lulu'].includes(srcType)) {
+      if (await extractFileHostDirectMp4(embedUrl)) {
+        console.log('Success via Custom Host /v/ Direct MP4 Downloader!')
+        return true
+      }
     }
   }
 
@@ -648,7 +1006,7 @@ async function uploadToTargetHost(apiRow, activeDomain) {
     uploadUrl = `${uploadUrl}?${key}`
   }
 
-  console.log(`Uploading video.mp4 (${Math.round(getValidFileSize('video.mp4') / 1024 / 1024 * 10) / 10} MB) to ${uploadUrl}...`)
+  console.log(`Uploading video.mp4 (${Math.round((getValidFileSize('video.mp4') / 1024 / 1024) * 10) / 10} MB) to ${uploadUrl}...`)
 
   const curlArgs = ['-sS', '-X', 'POST']
   if (hostType === 'vidara' || hostType === 'dood') {
@@ -764,7 +1122,7 @@ async function main() {
     }
   }
 
-  await acquireVideoFile()
+  await acquireVideoFile(knownHostnames)
 
   const uploadedResults = []
   const errors = []

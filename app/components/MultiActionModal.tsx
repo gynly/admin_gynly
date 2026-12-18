@@ -149,7 +149,7 @@ export default function MultiActionModal({
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
 
-  // GitHub Runner Relay State
+  // Two-Step Recovery & GitHub Runner Relay State
   const [selectedTargetHost, setSelectedTargetHost] = useState('')
   const [startingRelay, setStartingRelay] = useState(false)
   const [manualRawUrl, setManualRawUrl] = useState('')
@@ -454,10 +454,121 @@ export default function MultiActionModal({
       return
     }
 
-    setStartingRelay(true)
-    setRecoveryMsg(null)
-    setRelayJob(null)
+    const videoTitle = editTitle.trim() || singleVideo.title
+    const cleanManual = useManualUrl ? manualRawUrl.trim() : ''
 
+    setStartingRelay(true)
+    setRelayJob(null)
+    setRecoveryMsg({
+      type: 'info',
+      text: `Step 1: Trying fast remote upload to ${targetHostType.toUpperCase()}...`,
+    })
+
+    // STEP 1: Try Remote Upload (/upload/url) first
+    try {
+      const step1Res = await fetch('/api/video-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoId: singleVideo.id,
+          sourceUrls: activeUrlsCsv,
+          activeUrl: activeServers[0]?.url || '',
+          sourceHostType: activeServers[0]?.hostType || '',
+          targetHostType,
+          manualRawUrl: cleanManual,
+          title: videoTitle,
+        }),
+      })
+      const step1Data = await step1Res.json().catch(() => ({}))
+
+      if (step1Res.ok && step1Data?.newEmbedUrl) {
+        const nextUrls = step1Data.updatedVideoUrl || editVideoUrl
+        if (step1Data.updatedVideoUrl) setEditVideoUrl(step1Data.updatedVideoUrl)
+        if (useManualUrl) setManualRawUrl('')
+        setRecoveryMsg({
+          type: 'ok',
+          text: `Step 1 Remote Upload succeeded for ${targetHostType.toUpperCase()} and updated Supabase!`,
+        })
+        checkVideoServerStatuses(nextUrls)
+        onSuccess()
+        setStartingRelay(false)
+        return
+      }
+
+      if (step1Res.ok && step1Data?.pendingTransfer && step1Data?.transferCode) {
+        const transferCode = String(step1Data.transferCode)
+        setRecoveryMsg({
+          type: 'info',
+          text: `Step 1 queued on ${targetHostType.toUpperCase()} (${transferCode}). Waiting for final file link...`,
+        })
+
+        let transferResolved = false
+        for (let attempt = 0; attempt < 25; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000))
+          const pollParams = new URLSearchParams({
+            checkUpload: '1',
+            hostType: targetHostType,
+            filecode: transferCode,
+            title: videoTitle,
+          })
+          const pollRes = await fetch(`/api/video-status?${pollParams.toString()}`).catch(() => null)
+          if (!pollRes || !pollRes.ok) continue
+
+          const pollData = await pollRes.json().catch(() => ({}))
+          if (pollData.failed) {
+            break
+          }
+
+          setRecoveryMsg({
+            type: 'info',
+            text: `Step 1 transferring on ${targetHostType.toUpperCase()} (${pollData.status || 'processing'}, ${pollData.progress || 0}%)...`,
+          })
+
+          if (pollData.embedUrl && pollData.filecode && !/^ru[a-z0-9_-]+$/i.test(pollData.filecode)) {
+            const saveRes = await fetch('/api/video-status', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'save_embed_url',
+                videoId: singleVideo.id,
+                targetHostType,
+                embedUrl: pollData.embedUrl,
+              }),
+            })
+            const saveData = await saveRes.json().catch(() => ({}))
+            if (saveRes.ok && saveData.updatedVideoUrl) {
+              setEditVideoUrl(saveData.updatedVideoUrl)
+              if (useManualUrl) setManualRawUrl('')
+              setRecoveryMsg({
+                type: 'ok',
+                text: `Step 1 Remote Upload finished on ${targetHostType.toUpperCase()} and updated Supabase!`,
+              })
+              checkVideoServerStatuses(saveData.updatedVideoUrl)
+              onSuccess()
+              transferResolved = true
+              break
+            }
+          }
+        }
+
+        if (transferResolved) {
+          setStartingRelay(false)
+          return
+        }
+      }
+
+      setRecoveryMsg({
+        type: 'info',
+        text: `Step 1 remote upload unavailable (${step1Data?.error || 'unsupported'}). Falling back to Step 2: GitHub Runner...`,
+      })
+    } catch {
+      setRecoveryMsg({
+        type: 'info',
+        text: `Step 1 skipped. Falling back to Step 2: GitHub Runner...`,
+      })
+    }
+
+    // STEP 2: Fallback to GitHub Actions Runner Relay
     try {
       const res = await fetch('/api/relay-upload', {
         method: 'POST',
@@ -465,9 +576,9 @@ export default function MultiActionModal({
         body: JSON.stringify({
           videoId: singleVideo.id,
           sourceUrls: activeUrlsCsv,
-          manualRawUrl: useManualUrl ? manualRawUrl.trim() : '',
+          manualRawUrl: cleanManual,
           targetHostType,
-          title: editTitle.trim() || singleVideo.title,
+          title: videoTitle,
         }),
       })
 
@@ -493,7 +604,7 @@ export default function MultiActionModal({
 
       setRecoveryMsg({
         type: 'info',
-        text: `GitHub Runner started for ${targetHostType.toUpperCase()}! Tracking live progress below...`,
+        text: `Step 2: GitHub Runner started for ${targetHostType.toUpperCase()}! Tracking live progress below...`,
       })
     } catch (err) {
       setRecoveryMsg({
@@ -979,7 +1090,7 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Server Host Status + GitHub Runner Relay Recovery */}
+            {/* Server Host Status + Two-Step Backup & GitHub Runner Relay */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
@@ -1044,7 +1155,7 @@ export default function MultiActionModal({
                 <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
                   <div>
                     <p className="text-[10.5px] font-bold text-slate-600 dark:text-zinc-400 mb-1.5">
-                      Target Host via GitHub Runner ({recoverySource.hostType.toUpperCase()} →)
+                      Target Host (Remote Upload → Runner Fallback)
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {targetHostOptions.map((opt) => {
@@ -1085,13 +1196,13 @@ export default function MultiActionModal({
                     ) : (
                       <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
                     )}
-                    Relay via GitHub Runner ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
+                    Backup / Relay ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
                   </button>
 
-                  {/* Manual Direct Raw Link -> GitHub Runner (downloads/merges m3u8 via yt-dlp + ffmpeg & uploads file) */}
+                  {/* Manual Direct Raw Link -> Step 1 Remote / Step 2 Runner */}
                   <div className="p-2.5 rounded-xl border bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10 space-y-2">
                     <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
-                      Manual Raw Link (1DM) via GitHub Runner → {selectedTargetHost.toUpperCase()}
+                      Manual Raw Link (1DM) → {selectedTargetHost.toUpperCase()}
                     </label>
                     <div className="flex gap-1.5">
                       <input
