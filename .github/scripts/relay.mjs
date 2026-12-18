@@ -37,6 +37,39 @@ if (TARGET_HOSTS.length === 0) {
   throw new Error('Missing TARGET_HOST.')
 }
 
+function deriveFallbackDomain(hostType, baseUrl = '') {
+  if (DEFAULT_DOMAINS[hostType]) return DEFAULT_DOMAINS[hostType]
+  if (baseUrl) {
+    try {
+      const parsed = new URL(baseUrl)
+      const rootHost = parsed.hostname.replace(/^api\./i, '')
+      if (rootHost) return `${parsed.protocol}//${rootHost}`
+    } catch {
+      // ignore
+    }
+  }
+  return `https://${hostType}.com`
+}
+
+function isTransferCode(code) {
+  return /^ru[a-z0-9_-]+$/i.test(String(code || '').trim())
+}
+
+function unwrapItem(res, preferredCode = '') {
+  if (!res || typeof res !== 'object') return null
+  if (Array.isArray(res)) return res[0] || null
+
+  const raw = res.result ?? res.data ?? res.file ?? res.files ?? res.videos
+  if (Array.isArray(raw)) return raw[0] || null
+  if (raw && typeof raw === 'object') {
+    if (preferredCode && raw[preferredCode] && typeof raw[preferredCode] === 'object') {
+      return raw[preferredCode]
+    }
+    return raw
+  }
+  return res
+}
+
 async function sbFetch(path, options = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     ...options,
@@ -457,7 +490,7 @@ async function acquireVideoFile() {
     }
   }
 
-  throw new Error('All 4 extraction layers failed across all active embed URLs. Try pasting a fresh 1DM raw link.')
+  throw new Error('All extraction layers failed across all active embed URLs. Try pasting a fresh 1DM raw link.')
 }
 
 function cleanFilecode(val) {
@@ -465,7 +498,7 @@ function cleanFilecode(val) {
   let s = String(val).trim().split('?')[0]
   const lastHttp = s.lastIndexOf('http')
   if (lastHttp > 0) s = s.slice(lastHttp)
-  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
+  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/|\/embed\/)([a-zA-Z0-9_-]+)/i)
   if (match?.[1] && !match[1].startsWith('http')) return match[1]
   if (s.startsWith('http')) {
     const parts = s.split('/').filter(Boolean)
@@ -483,37 +516,51 @@ function extractReturnedFilecode(res) {
     Array.isArray(res.result) ? res.result[0] : res.result,
     Array.isArray(res.file) ? res.file[0] : res.file,
     Array.isArray(res.files) ? res.files[0] : res.files,
+    Array.isArray(res.videos) ? res.videos[0] : res.videos,
     res,
   ]
   for (const obj of candidates) {
     if (!obj || typeof obj !== 'object') continue
-    const raw = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.link
+    const raw =
+      obj.final_file_code ||
+      obj.filecode ||
+      obj.file_code ||
+      obj.code ||
+      obj.video_code ||
+      obj.protected_embed ||
+      obj.embed_url ||
+      obj.link ||
+      obj.url
     const cleaned = cleanFilecode(raw)
     if (cleaned && cleaned.length >= 5) return cleaned
   }
   return ''
 }
 
-function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null) {
+function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null, baseUrl = '') {
   const pureCode = cleanFilecode(filecode)
-  const fallbackDom = DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`
+  const fallbackDom = deriveFallbackDomain(hostType, baseUrl)
   const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
 
-  for (const obj of [infoObj, uploadRes]) {
-    if (!obj || typeof obj !== 'object') continue
+  const objList = [infoObj, unwrapItem(infoObj), uploadRes, unwrapItem(uploadRes)].filter(
+    (o) => o && typeof o === 'object'
+  )
+
+  for (const obj of objList) {
     const iframeSrcMatch =
       typeof obj.embed_code === 'string'
         ? obj.embed_code.match(/src=["']([^"']+)["']/i)?.[1]
         : ''
     const candidates = [
+      obj.protected_embed,
       obj.embed_url,
       obj.file_embed_url,
       obj.player_url,
+      obj.embed,
+      iframeSrcMatch,
       obj.file_link,
       obj.link,
-      obj.embed,
       obj.url,
-      iframeSrcMatch,
     ].filter((u) => typeof u === 'string' && u.trim())
 
     for (const rawUrl of candidates) {
@@ -521,8 +568,15 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
         const parsed = rawUrl.startsWith('http')
           ? new URL(rawUrl.trim())
           : new URL(rawUrl.trim(), cleanDomain)
-        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
-        if (pathname && pureCode && pathname.includes(pureCode) && !pathname.includes('http')) {
+        const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        const candidateCode = cleanFilecode(pathname)
+        if (
+          pathname &&
+          pathname !== '/' &&
+          !pathname.includes('http') &&
+          !isTransferCode(candidateCode) &&
+          (!pureCode || isTransferCode(pureCode) || pathname.includes(pureCode))
+        ) {
           return `${cleanDomain}${pathname}`
         }
       } catch {
@@ -530,8 +584,14 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
       }
     }
 
+    const realCode = cleanFilecode(
+      obj.final_file_code || obj.file_code || obj.filecode || obj.code || pureCode
+    )
     const slug = String(obj.slug || obj.file_slug || '').trim()
-    if (slug && pureCode) return `${cleanDomain}/e/${pureCode}/${slug}`
+    if (slug && realCode && !isTransferCode(realCode)) return `${cleanDomain}/e/${realCode}/${slug}`
+    if (realCode && !isTransferCode(realCode) && realCode !== pureCode) {
+      return `${cleanDomain}/e/${realCode}`
+    }
   }
 
   return `${cleanDomain}/e/${pureCode}`
@@ -540,7 +600,9 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
 function detectHostType(url, knownHostnames) {
   try {
     const host = new URL(url).hostname.toLowerCase()
+    const bareHost = host.replace(/^www\./, '')
     if (knownHostnames[host]) return knownHostnames[host]
+    if (knownHostnames[bareHost]) return knownHostnames[bareHost]
     if (host.includes('vidara')) return 'vidara'
     if (host.includes('byse')) return 'byse'
     if (host.includes('lulu')) return 'lulu'
@@ -594,8 +656,9 @@ async function uploadToTargetHost(apiRow, activeDomain) {
   } else {
     curlArgs.push('-F', `key=${key}`)
   }
-  if (VIDEO_TITLE && (hostType === 'lulu' || hostType === 'byse' || hostType === 'voe')) {
+  if (VIDEO_TITLE && hostType !== 'vidara' && hostType !== 'dood') {
     curlArgs.push('-F', `file_title=${VIDEO_TITLE}`)
+    curlArgs.push('-F', `title=${VIDEO_TITLE}`)
   }
   curlArgs.push('-F', 'file=@video.mp4', uploadUrl)
 
@@ -640,9 +703,20 @@ async function uploadToTargetHost(apiRow, activeDomain) {
         `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}&title=${encodeURIComponent(VIDEO_TITLE)}`
       ).catch(() => {})
     }
+    const infoRes = await fetch(
+      `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}`
+    ).then((r) => r.json()).catch(() => null)
+    infoObj = unwrapItem(infoRes, newFilecode)
   }
 
-  const newEmbedUrl = buildFullEmbedUrl(activeDomain, hostType, newFilecode, infoObj, uploadJson)
+  const newEmbedUrl = buildFullEmbedUrl(
+    activeDomain,
+    hostType,
+    newFilecode,
+    infoObj,
+    uploadJson,
+    baseUrl
+  )
   console.log(`Uploaded to ${hostType} successfully! New embed URL: ${newEmbedUrl}`)
   return newEmbedUrl
 }
@@ -671,8 +745,20 @@ async function main() {
     const dom = String(row.domain || '').trim().replace(/\/+$/, '')
     if (!dom) continue
     try {
-      knownHostnames[new URL(dom).hostname.toLowerCase()] = t
+      const h = new URL(dom).hostname.toLowerCase()
+      knownHostnames[h] = t
+      knownHostnames[h.replace(/^www\./, '')] = t
       if (row.is_active) activeDomainByType[t] = dom
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const [t, api] of Object.entries(apiByType)) {
+    try {
+      const derived = deriveFallbackDomain(t, api.base_url)
+      const h = new URL(derived).hostname.toLowerCase()
+      if (!knownHostnames[h]) knownHostnames[h] = t
     } catch {
       // ignore
     }

@@ -72,6 +72,10 @@ interface InjectGroup {
   publishing?: boolean
 }
 
+function isTransferCode(code?: string): boolean {
+  return Boolean(code && /^ru[a-z0-9_-]+$/i.test(code.trim()))
+}
+
 function parseExtraTagsList(raw: string): string[] {
   return raw
     .split(',')
@@ -289,7 +293,11 @@ export default function RemoteInjectPage() {
 
   useEffect(() => {
     const activeJobs = jobs.filter(
-      (j) => (j.status === 'processing' || (j.status === 'ready' && !j.renamed)) && j.filecode
+      (j) =>
+        j.filecode &&
+        (j.status === 'processing' ||
+          isTransferCode(j.filecode) ||
+          (j.status === 'ready' && !j.renamed))
     )
     if (activeJobs.length === 0) return
 
@@ -307,21 +315,29 @@ export default function RemoteInjectPage() {
           if (res.ok) {
             const data = await res.json()
             setJobs((prev) =>
-              prev.map((item) =>
-                item.jobId === job.jobId
-                  ? {
-                      ...item,
-                      filecode: data.filecode || item.filecode,
-                      progress: data.progress ?? item.progress,
-                      hostStatusText: data.status || item.hostStatusText,
-                      renamed: item.renamed || Boolean(data.renamed),
-                      thumbnail: data.thumbnail || item.thumbnail,
-                      duration: data.duration || item.duration,
-                      embedUrl: data.embedUrl || item.embedUrl,
-                      status: data.ready ? 'ready' : 'processing',
-                    }
-                  : item
-              )
+              prev.map((item) => {
+                if (item.jobId !== job.jobId) return item
+                if (data.failed) {
+                  return {
+                    ...item,
+                    status: 'error',
+                    error: data.error || 'Remote upload failed on host',
+                  }
+                }
+                const nextCode = data.filecode || item.filecode
+                const nextEmbed = data.embedUrl || (isTransferCode(nextCode) ? '' : item.embedUrl)
+                return {
+                  ...item,
+                  filecode: nextCode,
+                  progress: data.progress ?? item.progress,
+                  hostStatusText: data.status || item.hostStatusText,
+                  renamed: item.renamed || Boolean(data.renamed),
+                  thumbnail: data.thumbnail || item.thumbnail,
+                  duration: data.duration || item.duration,
+                  embedUrl: nextEmbed,
+                  status: data.ready && !isTransferCode(nextCode) ? 'ready' : 'processing',
+                }
+              })
             )
           }
         } catch {
@@ -394,11 +410,11 @@ export default function RemoteInjectPage() {
                 ...item,
                 status: 'processing',
                 filecode: data.filecode,
-                embedUrl: data.embedUrl,
+                embedUrl: data.embedUrl || '',
                 title: data.title,
                 thumbnail: data.thumbnail,
                 progress: 0,
-                hostStatusText: 'queued',
+                hostStatusText: isTransferCode(data.filecode) ? 'transferring' : 'queued',
                 renamed: data.hostType === 'vidara',
               }
             : item
@@ -478,7 +494,9 @@ export default function RemoteInjectPage() {
   }
 
   const handlePublishGroup = async (group: InjectGroup) => {
-    const groupJobs = jobs.filter((j) => j.groupId === group.groupId && j.embedUrl)
+    const groupJobs = jobs.filter(
+      (j) => j.groupId === group.groupId && Boolean(j.embedUrl) && !isTransferCode(j.filecode)
+    )
     if (groupJobs.length === 0) return
 
     const vidaraJob = groupJobs.find((j) => j.hostType === 'vidara')
@@ -498,7 +516,11 @@ export default function RemoteInjectPage() {
       groupJobs[0]?.title ||
       'Remote Uploaded Video'
 
-    const finalDuration = vidaraJob?.duration || byseJob?.duration || 'HD'
+    const finalDuration =
+      vidaraJob?.duration ||
+      byseJob?.duration ||
+      otherJobs.find((o) => o.duration)?.duration ||
+      'HD'
     const finalTags = buildTagsWithSection(group.targetSection, group.extraTags)
 
     setGroups((prev) =>
@@ -595,7 +617,7 @@ export default function RemoteInjectPage() {
         <div className="mb-3">
           <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-[#EE6C4D]" />
-            Remote Inject to Byse & Vidara
+            Remote Inject to Hosts
           </h1>
           <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
             Supports X.com, Reddit, Bluesky, RedGIFs, Streamable, direct MP4/M3U8 & webpages
@@ -616,7 +638,7 @@ export default function RemoteInjectPage() {
 
         {hostApis.length === 0 ? (
           <div className="p-6 rounded-2xl border border-dashed border-slate-200 dark:border-white/15 text-center text-xs text-slate-500 dark:text-zinc-400">
-            No active Vidara / Byse / LuluStream APIs found. Add them in <strong>API Credentials</strong> first!
+            No active host APIs found. Add them in <strong>API Credentials</strong> first!
           </div>
         ) : (
           <form
@@ -990,7 +1012,12 @@ export default function RemoteInjectPage() {
                 const vidaraJob = groupJobs.find((j) => j.hostType === 'vidara')
                 const byseJob = groupJobs.find((j) => j.hostType === 'byse')
                 const hasVidaraSuccess = Boolean(vidaraJob?.embedUrl)
-                const hasAnySuccess = groupJobs.some((j) => Boolean(j.embedUrl))
+                const hasAnySuccess = groupJobs.some(
+                  (j) => Boolean(j.embedUrl) && !isTransferCode(j.filecode)
+                )
+                const stillResolvingTransfers = groupJobs.some(
+                  (j) => j.status === 'processing' && isTransferCode(j.filecode)
+                )
                 const displayTitle =
                   group.customTitle ||
                   vidaraJob?.title ||
@@ -1060,9 +1087,9 @@ export default function RemoteInjectPage() {
                         {hasAnySuccess && (
                           <button
                             type="button"
-                            disabled={group.published || group.publishing}
+                            disabled={group.published || group.publishing || stillResolvingTransfers}
                             onClick={() => handlePublishGroup(group)}
-                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
                               group.published
                                 ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
                                 : 'bg-[#182238] dark:bg-[#EE6C4D] text-white hover:opacity-90'
@@ -1075,7 +1102,11 @@ export default function RemoteInjectPage() {
                             ) : (
                               <Plus className="w-3 h-3" />
                             )}
-                            {group.published ? 'Published (1 Entry)' : 'Publish Combined'}
+                            {group.published
+                              ? 'Published (1 Entry)'
+                              : stillResolvingTransfers
+                              ? 'Resolving Links...'
+                              : 'Publish Combined'}
                           </button>
                         )}
                       </div>
@@ -1101,7 +1132,10 @@ export default function RemoteInjectPage() {
                                 )}
                                 {job.status === 'processing' && (
                                   <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
-                                    <Loader2 className="w-3 h-3 animate-spin" /> {job.hostStatusText || 'Processing'} ({job.progress || 0}%)
+                                    <Loader2 className="w-3 h-3 animate-spin" />{' '}
+                                    {isTransferCode(job.filecode)
+                                      ? `Transferring (${job.hostStatusText || 'queued'})...`
+                                      : `${job.hostStatusText || 'Processing'} (${job.progress || 0}%)`}
                                   </span>
                                 )}
                                 {job.status === 'ready' && (

@@ -11,6 +11,20 @@ const DEFAULT_DOMAINS = {
   dood: 'https://dood.to',
 }
 
+function deriveFallbackDomain(hostType, baseUrl = '') {
+  if (DEFAULT_DOMAINS[hostType]) return DEFAULT_DOMAINS[hostType]
+  if (baseUrl) {
+    try {
+      const parsed = new URL(baseUrl)
+      const rootHost = parsed.hostname.replace(/^api\./i, '')
+      if (rootHost) return `${parsed.protocol}//${rootHost}`
+    } catch {
+      // ignore
+    }
+  }
+  return `https://${hostType}.com`
+}
+
 function formatDuration(raw, isVidara = false) {
   if (!raw) return 'HD'
   if (typeof raw === 'string' && raw.includes(':')) return raw.trim()
@@ -43,7 +57,7 @@ function extractFileCodeCandidates(input) {
   return []
 }
 
-async function getActiveDomain(hostType) {
+async function getActiveDomain(hostType, baseUrl = '') {
   const { data } = await supabase
     .from('host_domains')
     .select('domain')
@@ -52,11 +66,18 @@ async function getActiveDomain(hostType) {
     .limit(1)
     .maybeSingle()
 
-  return (data?.domain || DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`).replace(/\/+$/, '')
+  return (data?.domain || deriveFallbackDomain(hostType, baseUrl)).replace(/\/+$/, '')
 }
 
-function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, originalInputUrl = '') {
-  const cleanDomain = (embedDomain || DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`).replace(/\/+$/, '')
+function buildFullEmbedUrl(
+  embedDomain,
+  hostType,
+  code,
+  infoObj = null,
+  originalInputUrl = '',
+  baseUrl = ''
+) {
+  const cleanDomain = (embedDomain || deriveFallbackDomain(hostType, baseUrl)).replace(/\/+$/, '')
 
   if (infoObj && typeof infoObj === 'object') {
     const iframeSrcMatch =
@@ -65,14 +86,15 @@ function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, original
         : ''
 
     const urlCandidates = [
+      infoObj.protected_embed,
       infoObj.embed_url,
       infoObj.file_embed_url,
       infoObj.player_url,
+      infoObj.embed,
+      iframeSrcMatch,
       infoObj.file_link,
       infoObj.link,
-      infoObj.embed,
       infoObj.url,
-      iframeSrcMatch,
     ].filter((u) => typeof u === 'string' && u.trim())
 
     for (const rawUrl of urlCandidates) {
@@ -80,7 +102,7 @@ function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, original
         const parsed = rawUrl.startsWith('http')
           ? new URL(rawUrl.trim())
           : new URL(rawUrl.trim(), cleanDomain)
-        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
+        const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
         if (pathname && pathname !== '/' && !pathname.includes('http')) {
           return `${cleanDomain}${pathname}`
         }
@@ -98,8 +120,9 @@ function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, original
   if (originalInputUrl && originalInputUrl.includes('http')) {
     try {
       const parsed = new URL(originalInputUrl.trim())
-      if (parsed.pathname && parsed.pathname !== '/' && !parsed.pathname.includes('http')) {
-        return `${cleanDomain}${parsed.pathname}`
+      const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+      if (pathname && pathname !== '/' && !pathname.includes('http')) {
+        return `${cleanDomain}${pathname}`
       }
     } catch {
       // ignore
@@ -109,9 +132,9 @@ function buildFullEmbedUrl(embedDomain, hostType, code, infoObj = null, original
   return code ? `${cleanDomain}/e/${code}` : ''
 }
 
-function normalizeFile(f, hostType, embedDomain, originalInputUrl = '') {
+function normalizeFile(f, hostType, embedDomain, originalInputUrl = '', baseUrl = '') {
   const isVidara = hostType === 'vidara'
-  const code = f.filecode || f.file_code || f.code || ''
+  const code = f.final_file_code || f.filecode || f.file_code || f.code || ''
   const title = f.video_title || f.title || f.file_title || f.name || 'Untitled'
   const thumb =
     f.player_img ||
@@ -131,7 +154,7 @@ function normalizeFile(f, hostType, embedDomain, originalInputUrl = '') {
     thumbnail: thumb,
     duration: formatDuration(rawLen, isVidara),
     views,
-    embed_url: buildFullEmbedUrl(embedDomain, hostType, code, f, originalInputUrl),
+    embed_url: buildFullEmbedUrl(embedDomain, hostType, code, f, originalInputUrl, baseUrl),
     created,
     fld_id: String(f.fld_id || f.folder_id || '0'),
   }
@@ -141,6 +164,7 @@ function parseFoldersArray(res, defaultParentId = '0') {
   const raw =
     res?.result?.folders ||
     res?.data?.folders ||
+    res?.folders ||
     (Array.isArray(res?.result) ? res.result : []) ||
     (Array.isArray(res?.data) ? res.data : []) ||
     []
@@ -198,7 +222,7 @@ export async function GET(request) {
     const hostType = apiRow.host_type.toLowerCase()
     const baseUrl = apiRow.base_url.replace(/\/+$/, '')
     const key = apiRow.api_key.trim()
-    const embedDomain = await getActiveDomain(hostType)
+    const embedDomain = await getActiveDomain(hostType, baseUrl)
 
     let rootFoldersUrl = ''
     let foldersUrl = ''
@@ -257,8 +281,10 @@ export async function GET(request) {
       filesRes?.result?.files ||
       filesRes?.data?.videos ||
       filesRes?.data?.files ||
-      (Array.isArray(filesRes?.result) ? filesRes.result : []) ||
-      (Array.isArray(filesRes?.data) ? filesRes.data : []) ||
+      (Array.isArray(filesRes?.videos) ? filesRes.videos : null) ||
+      (Array.isArray(filesRes?.files) ? filesRes.files : null) ||
+      (Array.isArray(filesRes?.result) ? filesRes.result : null) ||
+      (Array.isArray(filesRes?.data) ? filesRes.data : null) ||
       []
 
     if (fldId !== '0' && Array.isArray(rawFiles) && rawFiles.length > 0) {
@@ -275,7 +301,7 @@ export async function GET(request) {
       }
     }
 
-    const files = rawFiles.map((f) => normalizeFile(f, hostType, embedDomain))
+    const files = rawFiles.map((f) => normalizeFile(f, hostType, embedDomain, '', baseUrl))
 
     return NextResponse.json({
       success: true,
@@ -323,7 +349,7 @@ export async function POST(request) {
           const { data: doms } = await supabase.from('host_domains').select('domain, host_type')
           for (const row of doms || []) {
             try {
-              const h = new URL(row.domain).hostname.toLowerCase()
+              const h = new URL(row.domain).hostname.toLowerCase().replace(/^www\./, '')
               if (lower.includes(h)) {
                 guessedHost = row.host_type.toLowerCase()
                 break
@@ -355,7 +381,7 @@ export async function POST(request) {
       const hostType = apiRow.host_type.toLowerCase()
       const baseUrl = apiRow.base_url.replace(/\/+$/, '')
       const key = apiRow.api_key.trim()
-      const embedDomain = await getActiveDomain(hostType)
+      const embedDomain = await getActiveDomain(hostType, baseUrl)
 
       let rawItem = null
       let matchedCode = candidates[0]
@@ -372,9 +398,13 @@ export async function POST(request) {
           infoRes?.data ||
           (Array.isArray(rawRes) ? rawRes[0] : rawRes?.[candidateCode] || rawRes)
 
-        if (found && Number(infoRes?.status || 200) < 400 && (found.filecode || found.file_code || found.title || found.file_title || found.video_title)) {
+        if (
+          found &&
+          Number(infoRes?.status || 200) < 400 &&
+          (found.filecode || found.file_code || found.code || found.title || found.file_title || found.video_title)
+        ) {
           rawItem = found
-          matchedCode = candidateCode
+          matchedCode = found.file_code || found.filecode || found.code || candidateCode
           break
         }
       }
@@ -384,10 +414,11 @@ export async function POST(request) {
       }
 
       const normalized = normalizeFile(
-        { ...rawItem, filecode: rawItem.filecode || rawItem.file_code || matchedCode },
+        { ...rawItem, filecode: rawItem.filecode || rawItem.file_code || rawItem.code || matchedCode },
         hostType,
         embedDomain,
-        urlOrCode
+        urlOrCode,
+        baseUrl
       )
 
       return NextResponse.json({ success: true, data: normalized })
@@ -507,8 +538,8 @@ export async function POST(request) {
               `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
             ]
           : [
-              `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
               `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+              `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
             ]
 
       const { res } = await callFirstWorkingEndpoint(endpoints)

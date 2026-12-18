@@ -14,6 +14,39 @@ const DEFAULT_DOMAINS = {
   dood: 'https://dood.to',
 }
 
+function deriveFallbackDomain(hostType, baseUrl = '') {
+  if (DEFAULT_DOMAINS[hostType]) return DEFAULT_DOMAINS[hostType]
+  if (baseUrl) {
+    try {
+      const parsed = new URL(baseUrl)
+      const rootHost = parsed.hostname.replace(/^api\./i, '')
+      if (rootHost) return `${parsed.protocol}//${rootHost}`
+    } catch {
+      // ignore
+    }
+  }
+  return `https://${hostType}.com`
+}
+
+function isTransferCode(code) {
+  return /^ru[a-z0-9_-]+$/i.test(String(code || '').trim())
+}
+
+function unwrapItem(res, preferredCode = '') {
+  if (!res || typeof res !== 'object') return null
+  if (Array.isArray(res)) return res[0] || null
+
+  const raw = res.result ?? res.data ?? res.file ?? res.files ?? res.videos
+  if (Array.isArray(raw)) return raw[0] || null
+  if (raw && typeof raw === 'object') {
+    if (preferredCode && raw[preferredCode] && typeof raw[preferredCode] === 'object') {
+      return raw[preferredCode]
+    }
+    return raw
+  }
+  return res
+}
+
 function isSafePublicUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl)
@@ -58,7 +91,7 @@ function cleanFilecode(val) {
   let s = String(val).trim().split('?')[0]
   const lastHttp = s.lastIndexOf('http')
   if (lastHttp > 0) s = s.slice(lastHttp)
-  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
+  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/|\/embed\/)([a-zA-Z0-9_-]+)/i)
   if (match?.[1] && !match[1].startsWith('http')) return match[1]
   if (s.startsWith('http')) {
     const parts = s.split('/').filter(Boolean)
@@ -77,16 +110,20 @@ function extractReturnedFilecode(res, excludeNumericId = false) {
     Array.isArray(res.result) ? res.result[0] : res.result,
     Array.isArray(res.file) ? res.file[0] : res.file,
     Array.isArray(res.files) ? res.files[0] : res.files,
+    Array.isArray(res.videos) ? res.videos[0] : res.videos,
     res,
   ]
 
   for (const obj of candidates) {
     if (!obj || typeof obj !== 'object') continue
     const rawVal =
+      obj.final_file_code ||
       obj.filecode ||
       obj.file_code ||
       obj.code ||
       obj.video_code ||
+      obj.protected_embed ||
+      obj.embed_url ||
       obj.link ||
       (excludeNumericId ? '' : obj.id)
     const cleaned = cleanFilecode(rawVal)
@@ -95,27 +132,31 @@ function extractReturnedFilecode(res, excludeNumericId = false) {
   return ''
 }
 
-function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null) {
+function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null, baseUrl = '') {
   const pureCode = cleanFilecode(filecode)
-  const fallbackDom = DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`
+  const fallbackDom = deriveFallbackDomain(hostType, baseUrl)
   const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
 
-  for (const obj of [infoObj, uploadRes]) {
-    if (!obj || typeof obj !== 'object') continue
+  const objList = [infoObj, unwrapItem(infoObj), uploadRes, unwrapItem(uploadRes)].filter(
+    (o) => o && typeof o === 'object'
+  )
+
+  for (const obj of objList) {
     const iframeSrcMatch =
       typeof obj.embed_code === 'string'
         ? obj.embed_code.match(/src=["']([^"']+)["']/i)?.[1]
         : ''
 
     const candidates = [
+      obj.protected_embed,
       obj.embed_url,
       obj.file_embed_url,
       obj.player_url,
+      obj.embed,
+      iframeSrcMatch,
       obj.file_link,
       obj.link,
-      obj.embed,
       obj.url,
-      iframeSrcMatch,
     ].filter((u) => typeof u === 'string' && u.trim())
 
     for (const rawHostUrl of candidates) {
@@ -123,8 +164,15 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
         const parsed = rawHostUrl.startsWith('http')
           ? new URL(rawHostUrl.trim())
           : new URL(rawHostUrl.trim(), cleanDomain)
-        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
-        if (pathname && pureCode && pathname.includes(pureCode) && !pathname.includes('http')) {
+        const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        const candidateCode = cleanFilecode(pathname)
+        if (
+          pathname &&
+          pathname !== '/' &&
+          !pathname.includes('http') &&
+          !isTransferCode(candidateCode) &&
+          (!pureCode || isTransferCode(pureCode) || pathname.includes(pureCode))
+        ) {
           return `${cleanDomain}${pathname}`
         }
       } catch {
@@ -132,19 +180,31 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
       }
     }
 
+    const realCode = cleanFilecode(
+      obj.final_file_code || obj.file_code || obj.filecode || obj.code || pureCode
+    )
     const slug = String(obj.slug || obj.file_slug || '').trim()
-    if (slug && pureCode) {
-      return `${cleanDomain}/e/${pureCode}/${slug}`
+    if (slug && realCode && !isTransferCode(realCode)) {
+      return `${cleanDomain}/e/${realCode}/${slug}`
+    }
+    if (realCode && !isTransferCode(realCode) && realCode !== pureCode) {
+      return `${cleanDomain}/e/${realCode}`
     }
   }
 
-  return `${cleanDomain}/e/${pureCode}`
+  if (pureCode && !isTransferCode(pureCode)) {
+    return `${cleanDomain}/e/${pureCode}`
+  }
+
+  return ''
 }
 
 function detectHostType(url, knownHostnames) {
   try {
     const host = new URL(url).hostname.toLowerCase()
+    const bareHost = host.replace(/^www\./, '')
     if (knownHostnames[host]) return knownHostnames[host]
+    if (knownHostnames[bareHost]) return knownHostnames[bareHost]
     if (host.includes('vidara')) return 'vidara'
     if (host.includes('byse')) return 'byse'
     if (host.includes('lulu')) return 'lulu'
@@ -222,11 +282,20 @@ async function checkSingleServerStatus(url, knownHostnames, apiByType, useCache 
 
         const rawRes = res?.result
         const info = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[code] || rawRes
+        const infoStatus = String(info?.status || '').toLowerCase()
+        const isDisabledOrMissing =
+          infoStatus === 'content_disabled' ||
+          infoStatus === 'deleted' ||
+          infoStatus === 'not_found' ||
+          Number(info?.status) === 404
+
         const isActive = Boolean(
           res?.status === 200 &&
           info &&
+          !isDisabledOrMissing &&
           (info.file_code ||
             info.filecode ||
+            info.code ||
             info.file_title ||
             info.title ||
             Number(info.file_length || info.length || info.file_size || 0) > 0)
@@ -376,6 +445,90 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi) {
   return ''
 }
 
+async function resolveCustomHostUploadState(baseUrl, key, hostType, rawCode) {
+  const startCode = cleanFilecode(rawCode)
+
+  const [infoRes, statusRes, encRes] = await Promise.all([
+    fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    })
+      .then((r) => r.json())
+      .catch(() => null),
+    fetch(`${baseUrl}/urlupload/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    })
+      .then((r) => r.json())
+      .catch(() => null),
+    hostType !== 'dood' && !isTransferCode(startCode)
+      ? fetch(`${baseUrl}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
+          signal: AbortSignal.timeout(4000),
+          cache: 'no-store',
+        })
+          .then((r) => r.json())
+          .catch(() => null)
+      : Promise.resolve(null),
+  ])
+
+  let infoItem = unwrapItem(infoRes, startCode)
+  let statusItem = unwrapItem(statusRes, startCode)
+  const encItem = unwrapItem(encRes, startCode)
+
+  if (isTransferCode(startCode) && !statusItem?.final_file_code && !infoItem?.file_code) {
+    const listRes = await fetch(`${baseUrl}/urlupload/list?key=${encodeURIComponent(key)}`, {
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    })
+      .then((r) => r.json())
+      .catch(() => null)
+
+    const listRows = Array.isArray(listRes?.result)
+      ? listRes.result
+      : Array.isArray(listRes?.data)
+      ? listRes.data
+      : []
+
+    const matched = listRows.find(
+      (r) =>
+        cleanFilecode(r?.file_code || r?.filecode || r?.code) === startCode ||
+        cleanFilecode(r?.id) === startCode
+    )
+    if (matched) statusItem = matched
+  }
+
+  let resolvedCode = startCode
+  const candidateCodes = [
+    statusItem?.final_file_code,
+    infoItem?.final_file_code,
+    infoItem?.file_code,
+    infoItem?.filecode,
+    infoItem?.code,
+    cleanFilecode(infoItem?.protected_embed || infoItem?.embed_url || ''),
+    statusItem?.file_code,
+  ]
+    .map((c) => cleanFilecode(c))
+    .filter(Boolean)
+
+  const nonTransferHit = candidateCodes.find((c) => !isTransferCode(c) && c.length >= 5)
+  if (nonTransferHit) resolvedCode = nonTransferHit
+
+  if (resolvedCode && resolvedCode !== startCode && !isTransferCode(resolvedCode)) {
+    const freshInfo = await fetch(
+      `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}`,
+      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+    )
+      .then((r) => r.json())
+      .catch(() => null)
+    const freshItem = unwrapItem(freshInfo, resolvedCode)
+    if (freshItem && (freshItem.file_code || freshItem.title || freshItem.protected_embed || freshItem.length)) {
+      infoItem = freshItem
+    }
+  }
+
+  return { resolvedCode, infoItem, statusItem, encItem }
+}
+
 async function pollUploadStatus(hostType, filecode, title, apiRow) {
   if (!apiRow?.api_key || !filecode) {
     return { success: false, ready: false, progress: 0, status: 'unknown', error: 'No active API' }
@@ -420,6 +573,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
 
     return {
       success: true,
+      filecode,
       progress: ready ? 100 : progress,
       status: statusText,
       ready,
@@ -488,6 +642,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
 
     return {
       success: true,
+      filecode,
       progress: ready ? 100 : progress,
       status: statusText,
       ready,
@@ -517,50 +672,58 @@ async function pollUploadStatus(hostType, filecode, title, apiRow) {
 
     return {
       success: true,
+      filecode,
       progress: ready ? 100 : 35,
       status: ready ? 'ready' : 'processing',
       ready,
     }
   }
 
-  const [infoRes, encRes] = await Promise.all([
-    fetch(`${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
-      signal: AbortSignal.timeout(4000),
-      cache: 'no-store',
-    })
-      .then((r) => r.json())
-      .catch(() => null),
-    fetch(
-      `${base}/${hostType === 'dood' ? 'urlupload/status' : 'file/encodings'}?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
-      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-    )
-      .then((r) => r.json())
-      .catch(() => null),
-  ])
+  const { resolvedCode, infoItem, statusItem, encItem } = await resolveCustomHostUploadState(
+    base,
+    key,
+    hostType,
+    filecode
+  )
 
-  const infoItem = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
-  const encItem = Array.isArray(encRes?.result) ? encRes.result[0] : encRes?.result
+  const stillTransferring = isTransferCode(resolvedCode)
+  const transferStatusStr = String(statusItem?.status || encItem?.status || '').toLowerCase()
+  const failed = ['error', 'failed'].includes(transferStatusStr)
   const hasLength = Number(infoItem?.length || infoItem?.file_length || 0) > 0
-  const progress = Number(encItem?.progress || (hasLength ? 100 : 0))
-  const statusText = encItem?.status || (hasLength ? 'ready' : 'processing')
-  const ready =
-    hasLength ||
-    Number(infoItem?.canplay || 0) === 1 ||
-    progress >= 100 ||
-    ['completed', 'finished', 'ready'].includes(String(statusText).toLowerCase())
+  const progress = Number(
+    statusItem?.progress ?? encItem?.progress ?? (hasLength && !stillTransferring ? 100 : 0)
+  )
+  const statusText =
+    statusItem?.status ||
+    encItem?.status ||
+    (stillTransferring ? 'transferring' : hasLength ? 'ready' : 'processing')
 
-  if (title && ready) {
+  const ready =
+    !stillTransferring &&
+    !failed &&
+    (hasLength ||
+      Number(infoItem?.canplay || 0) === 1 ||
+      Boolean(infoItem?.protected_embed || infoItem?.embed_url) ||
+      progress >= 100 ||
+      ['completed', 'finished', 'ready', 'done'].includes(transferStatusStr))
+
+  if (title && !stillTransferring && (ready || infoItem?.file_code)) {
     await fetch(
-      `${base}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
+      `${base}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}&title=${encodeURIComponent(title)}`,
       { cache: 'no-store' }
     ).catch(() => {})
   }
 
   return {
     success: true,
+    filecode: resolvedCode,
+    infoObj: infoItem,
+    statusObj: statusItem,
     progress: ready ? 100 : progress,
     status: statusText,
     ready,
+    failed,
+    error: failed ? statusItem?.error || statusItem?.msg || 'Remote upload failed on host' : undefined,
   }
 }
 
@@ -605,6 +768,7 @@ export async function GET(request) {
       try {
         const host = new URL((row.domain || '').trim()).hostname.toLowerCase()
         knownHostnames[host] = (row.host_type || '').toLowerCase()
+        knownHostnames[host.replace(/^www\./, '')] = (row.host_type || '').toLowerCase()
       } catch {
         // ignore
       }
@@ -649,6 +813,7 @@ export async function POST(request) {
         try {
           const host = new URL((row.domain || '').trim()).hostname.toLowerCase()
           knownHostnames[host] = (row.host_type || '').toLowerCase()
+          knownHostnames[host.replace(/^www\./, '')] = (row.host_type || '').toLowerCase()
         } catch {
           // ignore
         }
@@ -709,6 +874,7 @@ export async function POST(request) {
       try {
         const host = new URL(dom).hostname.toLowerCase()
         knownHostnames[host] = t
+        knownHostnames[host.replace(/^www\./, '')] = t
         if (row.is_active) activeDomainsByType[t] = dom
       } catch {
         // ignore
@@ -828,9 +994,30 @@ export async function POST(request) {
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       newFilecode = extractReturnedFilecode(uploadRes)
     } else {
-      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
+      const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}${
+        title.trim() ? `&new_title=${encodeURIComponent(title.trim())}` : ''
+      }`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json())
       newFilecode = extractReturnedFilecode(uploadRes)
+
+      // Resolve remote-upload transfer code (ru...) -> final_file_code before saving to Supabase
+      if (newFilecode && isTransferCode(newFilecode)) {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const check = await pollUploadStatus(cleanTarget, newFilecode, title.trim(), targetApi)
+          if (check.failed) {
+            return NextResponse.json(
+              { error: check.error || `${cleanTarget.toUpperCase()} remote transfer failed.` },
+              { status: 400 }
+            )
+          }
+          if (check.filecode && !isTransferCode(check.filecode)) {
+            newFilecode = check.filecode
+            infoObj = check.infoObj || null
+            break
+          }
+          await new Promise((r) => setTimeout(r, 2000))
+        }
+      }
     }
 
     if (!newFilecode) {
@@ -846,12 +1033,37 @@ export async function POST(request) {
       )
     }
 
+    if (isTransferCode(newFilecode)) {
+      return NextResponse.json(
+        {
+          pendingTransfer: true,
+          transferCode: newFilecode,
+          error: `${cleanTarget.toUpperCase()} queued transfer (${newFilecode}) and hasn't assigned a final file code yet. Use GitHub Runner Relay to upload directly and save the final link immediately.`,
+        },
+        { status: 202 }
+      )
+    }
+
     const embedDomain = (
       activeDomainsByType[cleanTarget] ||
-      DEFAULT_DOMAINS[cleanTarget] ||
-      `https://${cleanTarget}.com`
+      deriveFallbackDomain(cleanTarget, baseUrl)
     ).replace(/\/+$/, '')
-    const newEmbedUrl = buildFullEmbedUrl(embedDomain, cleanTarget, newFilecode, infoObj, uploadRes)
+
+    const newEmbedUrl = buildFullEmbedUrl(
+      embedDomain,
+      cleanTarget,
+      newFilecode,
+      infoObj,
+      uploadRes,
+      baseUrl
+    )
+
+    if (!newEmbedUrl) {
+      return NextResponse.json(
+        { error: `Could not build a valid embed URL for ${cleanTarget.toUpperCase()}.` },
+        { status: 400 }
+      )
+    }
 
     const existingUrls = String(currentVideoUrl || '')
       .split(',')
