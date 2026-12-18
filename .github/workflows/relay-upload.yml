@@ -40,15 +40,25 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install yt-dlp, ffmpeg & Playwright Chromium
+      - name: Cache yt-dlp & Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/yt-dlp
+            ~/.cache/ms-playwright
+          key: runner-tools-v1-${{ runner.os }}
+
+      - name: Setup tools (ffmpeg & yt-dlp)
         run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           fi
-          sudo curl -L -s https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-          sudo chmod a+rx /usr/local/bin/yt-dlp
-          npm install --no-save playwright
-          npx playwright install chromium
+          if [ ! -x "$HOME/.local/bin/yt-dlp" ]; then
+            curl -L -s https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "$HOME/.local/bin/yt-dlp"
+            chmod a+rx "$HOME/.local/bin/yt-dlp"
+          fi
 
       - name: Extract, Download, Merge & Upload to Target Host
         env:
@@ -63,4 +73,4 @@ jobs:
 
       - name: Cleanup temp video files
         if: always()
-        run: rm -f video.* raw_video* *.mp4 *.mkv *.webm *.ts *.part *.m3u8
+        run: rm -f video.* raw_video* *.mp4 *.mkv *.webm *.ts *.part *.m3u8 && rm -rf hls_tmp

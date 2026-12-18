@@ -423,7 +423,7 @@ async function extractFileHostDirectMp4(embedUrl) {
     return false
   }
 
-  console.log(`Got FileHost direct MP4 URL! Downloading via curl with CHROME_UA...`)
+  console.log('Got FileHost direct MP4 URL! Downloading via curl with CHROME_UA...')
   return downloadWithCurl(directMp4Url, watchUrl)
 }
 
@@ -499,7 +499,6 @@ async function downloadHlsViaPlaywright(context, playlistUrl, initialText = '', 
     let text = initialText || (await fetchText(currentUrl))
     if (!text.includes('#EXTM3U')) return false
 
-    // If master playlist, pick highest bandwidth variant
     if (text.includes('#EXT-X-STREAM-INF')) {
       const lines = text.split(/\r?\n/).map((l) => l.trim())
       let bestBw = -1
@@ -594,9 +593,32 @@ async function downloadHlsViaPlaywright(context, playlistUrl, initialText = '', 
   }
 }
 
+async function loadPlaywrightOnDemand() {
+  let pw = null
+  try {
+    pw = await import('playwright')
+  } catch {
+    console.log('Playwright not installed yet — installing on demand...')
+    execFileSync('npm', ['install', '--no-save', 'playwright'], { stdio: 'inherit' })
+    pw = await import('playwright')
+  }
+
+  try {
+    const execPath = pw.chromium.executablePath()
+    if (!execPath || !fs.existsSync(execPath)) {
+      console.log('Chromium binary not in cache — installing on demand...')
+      execFileSync('npx', ['playwright', 'install', 'chromium'], { stdio: 'inherit' })
+    }
+  } catch {
+    execFileSync('npx', ['playwright', 'install', 'chromium'], { stdio: 'inherit' })
+  }
+
+  return pw
+}
+
 async function extractViaPlaywright(embedUrl) {
   console.log(`Playwright sniffer opening: ${embedUrl}`)
-  const { chromium } = await import('playwright')
+  const { chromium } = await loadPlaywrightOnDemand()
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
@@ -750,7 +772,6 @@ async function extractViaHtmlAndApi(embedUrl) {
 
     if (!html) break
 
-    // VOE obfuscated JSON payload
     const voeJsonMatch = html.match(/<script[^>]+type=["']application\/json["'][^>]*>\s*\[\s*"([^"]{20,})"\s*\]\s*<\/script>/i)
     if (voeJsonMatch?.[1]) {
       const decodedVoe = decodeVoeJsonPayload(voeJsonMatch[1])
@@ -833,7 +854,7 @@ async function acquireVideoFile(knownHostnames) {
       return true
     }
 
-    // 4. Playwright sniffer + Browser-side HLS segment fallback
+    // 4. Playwright sniffer + Browser-side HLS segment fallback (installed on demand)
     if (await extractViaPlaywright(embedUrl)) {
       console.log('Success via Playwright!')
       return true
