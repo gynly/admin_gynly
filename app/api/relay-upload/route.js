@@ -55,9 +55,17 @@ export async function POST(request) {
       title = 'video',
     } = body
 
-    const cleanTarget = String(targetHostType || '').toLowerCase().trim()
-    if (!cleanTarget || cleanTarget === 'myvidster' || cleanTarget === 'unknown') {
-      return NextResponse.json({ error: 'Invalid target host.' }, { status: 400 })
+    const cleanTargets = Array.from(
+      new Set(
+        String(targetHostType || '')
+          .split(',')
+          .map((t) => t.toLowerCase().trim())
+          .filter((t) => t && t !== 'myvidster' && t !== 'unknown')
+      )
+    )
+
+    if (cleanTargets.length === 0) {
+      return NextResponse.json({ error: 'Invalid target host(s).' }, { status: 400 })
     }
     if (!String(sourceUrls).trim() && !String(manualRawUrl).trim()) {
       return NextResponse.json(
@@ -79,7 +87,7 @@ export async function POST(request) {
             video_id: String(videoId || 'manual'),
             source_urls: String(sourceUrls || '').trim(),
             manual_raw_url: String(manualRawUrl || '').trim(),
-            target_host: cleanTarget,
+            target_host: cleanTargets.join(','),
             title: String(title || 'video').trim().slice(0, 150),
             job_tag: jobTag,
           },
@@ -136,7 +144,7 @@ export async function GET(request) {
     }
 
     const runsRes = await fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=15`,
+      `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=25`,
       {
         headers: ghHeaders(token),
         cache: 'no-store',
@@ -191,7 +199,7 @@ export async function GET(request) {
     }
 
     let updatedVideoUrl = ''
-    if (run.status === 'completed' && run.conclusion === 'success' && videoId && videoId !== 'manual') {
+    if (run.status === 'completed' && videoId && videoId !== 'manual') {
       const { data: videoRow } = await supabase
         .from('videos')
         .select('video_url')

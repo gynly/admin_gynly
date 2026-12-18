@@ -9,7 +9,14 @@ const SOURCE_URLS = (process.env.SOURCE_URLS || '')
   .map((u) => u.trim())
   .filter(Boolean)
 const MANUAL_RAW_URL = (process.env.MANUAL_RAW_URL || '').trim()
-const TARGET_HOST = (process.env.TARGET_HOST || '').toLowerCase().trim()
+const TARGET_HOSTS = Array.from(
+  new Set(
+    (process.env.TARGET_HOST || '')
+      .split(',')
+      .map((s) => s.toLowerCase().trim())
+      .filter(Boolean)
+  )
+)
 const VIDEO_TITLE = (process.env.VIDEO_TITLE || 'video').trim()
 
 const CHROME_UA =
@@ -26,7 +33,7 @@ const DEFAULT_DOMAINS = {
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in GitHub Secrets.')
 }
-if (!TARGET_HOST) {
+if (TARGET_HOSTS.length === 0) {
   throw new Error('Missing TARGET_HOST.')
 }
 
@@ -636,66 +643,89 @@ async function uploadToTargetHost(apiRow, activeDomain) {
   }
 
   const newEmbedUrl = buildFullEmbedUrl(activeDomain, hostType, newFilecode, infoObj, uploadJson)
-  console.log(`Uploaded successfully! New embed URL: ${newEmbedUrl}`)
+  console.log(`Uploaded to ${hostType} successfully! New embed URL: ${newEmbedUrl}`)
   return newEmbedUrl
 }
 
 async function main() {
   const [apis, domains] = await Promise.all([
-    sbFetch(`host_apis?host_type=eq.${encodeURIComponent(TARGET_HOST)}&is_active=eq.true&limit=1`),
+    sbFetch('host_apis?is_active=eq.true'),
     sbFetch('host_domains?select=domain,host_type,is_active'),
   ])
 
-  const targetApi = apis?.[0]
-  if (!targetApi?.api_key) {
-    throw new Error(`No active ${TARGET_HOST.toUpperCase()} API found in Supabase host_apis.`)
+  const apiByType = {}
+  for (const api of apis || []) {
+    const t = String(api.host_type || '').toLowerCase().trim()
+    if (t && t !== 'myvidster' && !apiByType[t]) apiByType[t] = api
+  }
+
+  const validTargets = TARGET_HOSTS.filter((t) => Boolean(apiByType[t]?.api_key))
+  if (validTargets.length === 0) {
+    throw new Error(`No active API found in Supabase host_apis for: ${TARGET_HOSTS.join(', ')}`)
   }
 
   const knownHostnames = {}
-  let activeTargetDomain = ''
+  const activeDomainByType = {}
   for (const row of domains || []) {
     const t = String(row.host_type || '').toLowerCase()
     const dom = String(row.domain || '').trim().replace(/\/+$/, '')
     if (!dom) continue
     try {
       knownHostnames[new URL(dom).hostname.toLowerCase()] = t
-      if (t === TARGET_HOST && row.is_active) activeTargetDomain = dom
+      if (row.is_active) activeDomainByType[t] = dom
     } catch {
       // ignore
     }
   }
 
   await acquireVideoFile()
-  const newEmbedUrl = await uploadToTargetHost(targetApi, activeTargetDomain)
 
-  if (VIDEO_ID && VIDEO_ID !== 'manual') {
+  const uploadedResults = []
+  const errors = []
+
+  for (const targetHost of validTargets) {
+    try {
+      const newEmbedUrl = await uploadToTargetHost(apiByType[targetHost], activeDomainByType[targetHost] || '')
+      uploadedResults.push({ targetHost, newEmbedUrl })
+    } catch (err) {
+      console.error(`Failed uploading to ${targetHost}:`, err.message)
+      errors.push(`${targetHost}: ${err.message}`)
+    }
+  }
+
+  if (uploadedResults.length > 0 && VIDEO_ID && VIDEO_ID !== 'manual') {
     const rows = await sbFetch(`videos?id=eq.${encodeURIComponent(VIDEO_ID)}&select=id,video_url`)
-    const currentVideoUrl = String(rows?.[0]?.video_url || '')
-    const existingUrls = currentVideoUrl
+    let mergedUrls = String(rows?.[0]?.video_url || '')
       .split(',')
       .map((u) => u.trim())
       .filter(Boolean)
 
-    let replaced = false
-    const mergedUrls = existingUrls.map((u) => {
-      const t = detectHostType(u, knownHostnames)
-      if (!replaced && t === TARGET_HOST) {
-        replaced = true
-        return newEmbedUrl
-      }
-      return u
-    })
+    for (const { targetHost, newEmbedUrl } of uploadedResults) {
+      let replaced = false
+      mergedUrls = mergedUrls.map((u) => {
+        const t = detectHostType(u, knownHostnames)
+        if (!replaced && t === targetHost) {
+          replaced = true
+          return newEmbedUrl
+        }
+        return u
+      })
 
-    if (!replaced) {
-      if (TARGET_HOST === 'vidara') mergedUrls.unshift(newEmbedUrl)
-      else mergedUrls.push(newEmbedUrl)
+      if (!replaced) {
+        if (targetHost === 'vidara') mergedUrls.unshift(newEmbedUrl)
+        else mergedUrls.push(newEmbedUrl)
+      }
     }
 
     await sbFetch(`videos?id=eq.${encodeURIComponent(VIDEO_ID)}`, {
       method: 'PATCH',
       body: JSON.stringify({ video_url: mergedUrls.join(',') }),
     })
-    console.log(`Updated Supabase video #${VIDEO_ID} successfully!`)
+    console.log(`Updated Supabase video #${VIDEO_ID} with ${uploadedResults.length} host(s)!`)
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Some uploads failed: ${errors.join(' | ')}`)
   }
 }
 

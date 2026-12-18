@@ -2,7 +2,17 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { X, LayoutGrid, KeyRound, PlusSquare, Zap, HardDrive, Sun, Moon } from 'lucide-react'
+import {
+  X,
+  LayoutGrid,
+  KeyRound,
+  PlusSquare,
+  Zap,
+  HardDrive,
+  RefreshCw,
+  Sun,
+  Moon,
+} from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 
 interface SidebarProps {
@@ -22,6 +32,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     { href: '/add', label: 'Add / Import Videos', icon: PlusSquare },
     { href: '/remote-inject', label: 'Remote Inject', icon: Zap },
     { href: '/remote-hosts', label: 'Remote Hosts', icon: HardDrive },
+    { href: '/reconcile', label: 'Reconcile Hosts', icon: RefreshCw },
   ]
   
   return (
