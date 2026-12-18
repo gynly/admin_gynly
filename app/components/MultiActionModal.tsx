@@ -73,15 +73,13 @@ interface ServerStatus {
   statusText: string
 }
 
-interface RecoveryUploadJob {
-  hostType: string
-  filecode: string
-  embedUrl: string
-  progress: number
-  status: string
-  ready: boolean
-  failed?: boolean
-  error?: string
+interface RelayJobState {
+  jobTag: string
+  targetHost: string
+  status: 'queued' | 'in_progress' | 'completed'
+  conclusion: string | null
+  stepName: string
+  htmlUrl?: string
 }
 
 type ActionTab = 'menu' | 'edit' | 'delete' | 'model' | 'tags' | 'bookmark'
@@ -151,13 +149,12 @@ export default function MultiActionModal({
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [serverStatuses, setServerStatuses] = useState<ServerStatus[]>([])
 
-  // Dead/Missing Host Recovery + Inline Status & Live Polling State
+  // GitHub Runner Relay State
   const [selectedTargetHost, setSelectedTargetHost] = useState('')
-  const [recoveringHost, setRecoveringHost] = useState(false)
+  const [startingRelay, setStartingRelay] = useState(false)
   const [manualRawUrl, setManualRawUrl] = useState('')
-  const [needsManualPrompt, setNeedsManualPrompt] = useState(false)
   const [recoveryMsg, setRecoveryMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null)
-  const [uploadJob, setUploadJob] = useState<RecoveryUploadJob | null>(null)
+  const [relayJob, setRelayJob] = useState<RelayJobState | null>(null)
 
   // Bookmark State
   const [bookmarkPlatform, setBookmarkPlatform] = useState<'myvidster' | 'x'>('myvidster')
@@ -211,11 +208,9 @@ export default function MultiActionModal({
     setRecoveryMsg(null)
     setMvProgress('')
     setManualRawUrl('')
-    setNeedsManualPrompt(false)
-    setUploadJob(null)
+    setRelayJob(null)
     setSelectedTargetHost('')
 
-    // Clear legacy cached browser domain so /api/site-config is always the single source of truth
     localStorage.removeItem('gaynly_client_domain')
 
     if (selectedVideos.length === 1) {
@@ -340,54 +335,58 @@ export default function MultiActionModal({
     }
   }, [serverStatuses, availableHosts, selectedTargetHost])
 
+  // Poll GitHub Actions Relay status every 5 seconds while job is running
   useEffect(() => {
-    if (!isOpen || !uploadJob || uploadJob.ready || uploadJob.failed) return
+    if (!isOpen || !relayJob || relayJob.status === 'completed') return
 
     const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams({
-          checkUpload: '1',
-          hostType: uploadJob.hostType,
-          filecode: uploadJob.filecode,
-          title: editTitle.trim() || singleVideo?.title || '',
+          jobTag: relayJob.jobTag,
+          videoId: String(singleVideo?.id || 'manual'),
         })
-        const res = await fetch(`/api/video-status?${params.toString()}`)
+        const res = await fetch(`/api/relay-upload?${params.toString()}`)
         if (res.ok) {
           const data = await res.json()
-          setUploadJob((prev) =>
+          setRelayJob((prev) =>
             prev
               ? {
                   ...prev,
-                  progress: data.progress ?? prev.progress,
                   status: data.status || prev.status,
-                  ready: Boolean(data.ready),
-                  failed: Boolean(data.failed),
-                  error: data.error,
+                  conclusion: data.conclusion ?? prev.conclusion,
+                  stepName: data.stepName || prev.stepName,
+                  htmlUrl: data.htmlUrl || prev.htmlUrl,
                 }
               : null
           )
 
-          if (data.ready) {
-            setRecoveryMsg({
-              type: 'ok',
-              text: `${uploadJob.hostType.toUpperCase()} upload is live and ready!`,
-            })
-            checkVideoServerStatuses(editVideoUrl)
-            onSuccess()
-          } else if (data.failed) {
-            setRecoveryMsg({
-              type: 'err',
-              text: data.error || `${uploadJob.hostType.toUpperCase()} upload failed.`,
-            })
+          if (data.status === 'completed') {
+            if (data.conclusion === 'success') {
+              const nextUrls = data.updatedVideoUrl || editVideoUrl
+              if (data.updatedVideoUrl) {
+                setEditVideoUrl(data.updatedVideoUrl)
+              }
+              setRecoveryMsg({
+                type: 'ok',
+                text: `GitHub Runner finished uploading to ${relayJob.targetHost.toUpperCase()} and updated Supabase!`,
+              })
+              checkVideoServerStatuses(nextUrls)
+              onSuccess()
+            } else {
+              setRecoveryMsg({
+                type: 'err',
+                text: `GitHub Runner finished with status: ${data.conclusion || 'failed'}. Open the Run Log to see details or try a fresh 1DM link.`,
+              })
+            }
           }
         }
       } catch {
         // keep polling cleanly
       }
-    }, 3500)
+    }, 5000)
 
     return () => clearTimeout(timer)
-  }, [isOpen, uploadJob, editVideoUrl, editTitle, singleVideo, onSuccess])
+  }, [isOpen, relayJob, singleVideo, editVideoUrl, onSuccess])
 
   if (!isOpen) return null
 
@@ -398,8 +397,7 @@ export default function MultiActionModal({
     setStatusMsg(null)
     setRecoveryMsg(null)
     setManualRawUrl('')
-    setNeedsManualPrompt(false)
-    setUploadJob(null)
+    setRelayJob(null)
     if (singleVideo) {
       checkVideoServerStatuses(editVideoUrl || singleVideo.video_url || '')
     }
@@ -443,84 +441,67 @@ export default function MultiActionModal({
     setBusy(false)
   }
 
-  const handleRecoverOrBackupHost = async (
-    sourceSrv: ServerStatus,
-    targetHostType: string,
-    useManualUrl: boolean
-  ) => {
+  const handleStartGitHubRelay = async (targetHostType: string, useManualUrl: boolean) => {
     if (!singleVideo || !targetHostType) return
     if (useManualUrl && !manualRawUrl.trim()) return
 
-    setRecoveringHost(true)
-    setRecoveryMsg({
-      type: 'info',
-      text: useManualUrl
-        ? `Uploading raw link to ${targetHostType.toUpperCase()}...`
-        : `Extracting raw link from ${sourceSrv.hostType.toUpperCase()} & queuing on ${targetHostType.toUpperCase()}...`,
-    })
-    setUploadJob(null)
+    const activeUrlsCsv = activeServers.map((s) => s.url).join(',')
+    if (!useManualUrl && !activeUrlsCsv) {
+      setRecoveryMsg({
+        type: 'err',
+        text: 'No active embed server found to extract from.',
+      })
+      return
+    }
+
+    setStartingRelay(true)
+    setRecoveryMsg(null)
+    setRelayJob(null)
 
     try {
-      const res = await fetch('/api/video-status', {
+      const res = await fetch('/api/relay-upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           videoId: singleVideo.id,
-          currentVideoUrl: editVideoUrl,
-          activeUrl: sourceSrv.url,
-          sourceHostType: sourceSrv.hostType,
-          targetHostType,
+          sourceUrls: activeUrlsCsv,
           manualRawUrl: useManualUrl ? manualRawUrl.trim() : '',
+          targetHostType,
           title: editTitle.trim() || singleVideo.title,
         }),
       })
 
       const data = await res.json()
-
       if (!res.ok) {
-        if (data.needsManual) {
-          setNeedsManualPrompt(true)
-          setRecoveryMsg({
-            type: 'info',
-            text: data.error || 'Auto-extract unavailable. Paste a direct MP4/M3U8 link (e.g. from 1DM) below.',
-          })
-        } else {
-          setRecoveryMsg({
-            type: 'err',
-            text: data.error || 'Upload failed.',
-          })
-        }
-        setRecoveringHost(false)
+        setRecoveryMsg({
+          type: 'err',
+          text: data.error || 'Failed to trigger GitHub Runner.',
+        })
+        setStartingRelay(false)
         return
       }
 
-      if (data.updatedVideoUrl) {
-        setEditVideoUrl(data.updatedVideoUrl)
-      }
-      setManualRawUrl('')
-      setNeedsManualPrompt(false)
+      if (useManualUrl) setManualRawUrl('')
 
-      setUploadJob({
-        hostType: targetHostType,
-        filecode: data.filecode,
-        embedUrl: data.newEmbedUrl,
-        progress: 5,
+      setRelayJob({
+        jobTag: data.jobTag,
+        targetHost: targetHostType,
         status: 'queued',
-        ready: false,
+        conclusion: null,
+        stepName: 'Dispatched to GitHub Runner...',
       })
 
       setRecoveryMsg({
         type: 'info',
-        text: `Upload queued on ${targetHostType.toUpperCase()} (${data.filecode}). Tracking live progress below...`,
+        text: `GitHub Runner started for ${targetHostType.toUpperCase()}! Tracking live progress below...`,
       })
-      onSuccess()
     } catch (err) {
       setRecoveryMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Upload request failed',
+        text: err instanceof Error ? err.message : 'Failed to start GitHub Runner.',
       })
     }
-    setRecoveringHost(false)
+    setStartingRelay(false)
   }
 
   const handleBulkDelete = async () => {
@@ -771,6 +752,7 @@ export default function MultiActionModal({
     serverStatuses.length > 0 &&
     activeServers.length === 0 &&
     deadServers.length === serverStatuses.length
+  const isRelayRunning = Boolean(relayJob && relayJob.status !== 'completed')
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
@@ -792,7 +774,7 @@ export default function MultiActionModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={busy || recoveringHost}
+            disabled={busy || startingRelay}
             className="p-1 rounded-lg text-slate-400 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -997,7 +979,7 @@ export default function MultiActionModal({
               )}
             </div>
 
-            {/* Host Status + Recovery / Backup Section */}
+            {/* Server Host Status + GitHub Runner Relay Recovery */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
@@ -1062,7 +1044,7 @@ export default function MultiActionModal({
                 <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
                   <div>
                     <p className="text-[10.5px] font-bold text-slate-600 dark:text-zinc-400 mb-1.5">
-                      Target Host to Re-upload / Backup ({recoverySource.hostType.toUpperCase()} →)
+                      Target Host via GitHub Runner ({recoverySource.hostType.toUpperCase()} →)
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {targetHostOptions.map((opt) => {
@@ -1071,7 +1053,7 @@ export default function MultiActionModal({
                           <button
                             key={opt.hostType}
                             type="button"
-                            disabled={recoveringHost}
+                            disabled={startingRelay || isRelayRunning}
                             onClick={() => {
                               setSelectedTargetHost(opt.hostType)
                               setRecoveryMsg(null)
@@ -1094,27 +1076,22 @@ export default function MultiActionModal({
 
                   <button
                     type="button"
-                    disabled={recoveringHost}
-                    onClick={() => handleRecoverOrBackupHost(recoverySource, selectedTargetHost, false)}
+                    disabled={startingRelay || isRelayRunning}
+                    onClick={() => handleStartGitHubRelay(selectedTargetHost, false)}
                     className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                   >
-                    {recoveringHost ? (
+                    {startingRelay || isRelayRunning ? (
                       <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
                     ) : (
                       <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
                     )}
-                    Auto Re-upload ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
+                    Relay via GitHub Runner ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
                   </button>
 
-                  <div
-                    className={`p-2.5 rounded-xl border space-y-2 ${
-                      needsManualPrompt
-                        ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-400 dark:border-amber-500/50'
-                        : 'bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10'
-                    }`}
-                  >
+                  {/* Manual Direct Raw Link -> GitHub Runner (downloads/merges m3u8 via yt-dlp + ffmpeg & uploads file) */}
+                  <div className="p-2.5 rounded-xl border bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10 space-y-2">
                     <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
-                      Manual Direct Raw Link (e.g. from 1DM) → {selectedTargetHost.toUpperCase()}
+                      Manual Raw Link (1DM) via GitHub Runner → {selectedTargetHost.toUpperCase()}
                     </label>
                     <div className="flex gap-1.5">
                       <input
@@ -1126,17 +1103,18 @@ export default function MultiActionModal({
                       />
                       <button
                         type="button"
-                        disabled={recoveringHost || !manualRawUrl.trim()}
-                        onClick={() => handleRecoverOrBackupHost(recoverySource, selectedTargetHost, true)}
+                        disabled={startingRelay || isRelayRunning || !manualRawUrl.trim()}
+                        onClick={() => handleStartGitHubRelay(selectedTargetHost, true)}
                         className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
                       >
-                        Upload
+                        Relay
                       </button>
                     </div>
                   </div>
                 </div>
               )}
 
+              {/* Inline Recovery Message */}
               {recoveryMsg && (
                 <div
                   className={`p-2.5 rounded-lg border text-[11px] font-semibold ${
@@ -1151,47 +1129,47 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {uploadJob && (
+              {/* Live GitHub Runner Status Card */}
+              {relayJob && (
                 <div className="p-2.5 rounded-xl bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10">
-                        {uploadJob.hostType}
+                      <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 shrink-0">
+                        {relayJob.targetHost}
                       </span>
-                      <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 truncate">
-                        {uploadJob.filecode}
+                      <span className="text-[10.5px] font-semibold text-slate-700 dark:text-zinc-200 truncate">
+                        {relayJob.stepName}
                       </span>
                     </div>
 
-                    {uploadJob.ready ? (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Ready!
-                      </span>
-                    ) : uploadJob.failed ? (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-red-600 dark:text-red-400">
-                        <XCircle className="w-3.5 h-3.5" /> Failed
-                      </span>
+                    {relayJob.status === 'completed' ? (
+                      relayJob.conclusion === 'success' ? (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Done
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-red-600 dark:text-red-400 shrink-0">
+                          <XCircle className="w-3.5 h-3.5" /> {relayJob.conclusion || 'Failed'}
+                        </span>
+                      )
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-amber-600 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
                         <Loader2 className="w-3 h-3 animate-spin" />
-                        {uploadJob.status} ({uploadJob.progress}%)
+                        {relayJob.status === 'queued' ? 'Queued' : 'Running'}
                       </span>
                     )}
                   </div>
 
-                  {!uploadJob.ready && !uploadJob.failed && (
-                    <div className="w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#EE6C4D] transition-all duration-500"
-                        style={{ width: `${Math.min(100, Math.max(8, uploadJob.progress || 8))}%` }}
-                      />
-                    </div>
-                  )}
-
-                  {uploadJob.embedUrl && (
-                    <p className="text-[10px] font-mono text-slate-400 dark:text-zinc-500 truncate">
-                      {uploadJob.embedUrl}
-                    </p>
+                  {relayJob.htmlUrl && (
+                    <a
+                      href={relayJob.htmlUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#EE6C4D] hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      View GitHub Actions Run Log
+                    </a>
                   )}
                 </div>
               )}
@@ -1228,14 +1206,14 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                disabled={busy || recoveringHost}
+                disabled={busy || startingRelay}
                 className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
               >
                 Back
               </button>
               <button
                 type="submit"
-                disabled={busy || recoveringHost || !editTitle.trim()}
+                disabled={busy || startingRelay || !editTitle.trim()}
                 className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -1331,7 +1309,7 @@ export default function MultiActionModal({
           </div>
         )}
 
-        {/* TAB 3: TAGS (PRE-POPULATED + EDITABLE) */}
+        {/* TAB 3: TAGS */}
         {tab === 'tags' && (
           <div className="space-y-3">
             {existingTagsAcrossSelected.length > 0 && (

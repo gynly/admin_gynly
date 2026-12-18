@@ -1,0 +1,716 @@
+import fs from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '')
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+const VIDEO_ID = String(process.env.VIDEO_ID || '').trim()
+const SOURCE_URLS = (process.env.SOURCE_URLS || '')
+  .split(',')
+  .map((u) => u.trim())
+  .filter(Boolean)
+const MANUAL_RAW_URL = (process.env.MANUAL_RAW_URL || '').trim()
+const TARGET_HOST = (process.env.TARGET_HOST || '').toLowerCase().trim()
+const VIDEO_TITLE = (process.env.VIDEO_TITLE || 'video').trim()
+
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+
+const DEFAULT_DOMAINS = {
+  vidara: 'https://vidara.so',
+  byse: 'https://byse.sx',
+  lulu: 'https://lulustream.com',
+  voe: 'https://voe.sx',
+  dood: 'https://dood.to',
+}
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in GitHub Secrets.')
+}
+if (!TARGET_HOST) {
+  throw new Error('Missing TARGET_HOST.')
+}
+
+async function sbFetch(path, options = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  })
+  const text = await res.text()
+  let json = null
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // ignore
+  }
+  if (!res.ok) {
+    throw new Error(`Supabase error (${res.status}): ${text.slice(0, 200)}`)
+  }
+  return json
+}
+
+function getValidFileSize(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return 0
+    return fs.statSync(filePath).size
+  } catch {
+    return 0
+  }
+}
+
+function cleanupLocalFiles() {
+  for (const name of fs.readdirSync('.')) {
+    if (/^(video|raw_video)\.(mp4|mkv|webm|ts|mov|m4v|part|ytdl)$/i.test(name)) {
+      try {
+        fs.unlinkSync(name)
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function ensureMp4Output() {
+  if (getValidFileSize('video.mp4') > 50000) return true
+
+  const candidates = fs
+    .readdirSync('.')
+    .filter((f) => /^(video|raw_video)\.(mp4|mkv|webm|ts|mov|m4v)$/i.test(f))
+    .sort((a, b) => getValidFileSize(b) - getValidFileSize(a))
+
+  if (candidates.length === 0) return false
+  const best = candidates[0]
+  if (getValidFileSize(best) <= 50000) return false
+
+  if (best === 'video.mp4') return true
+
+  console.log(`Remuxing ${best} -> video.mp4...`)
+  const remux = spawnSync('ffmpeg', ['-y', '-i', best, '-c', 'copy', 'video.mp4'], {
+    stdio: 'inherit',
+  })
+  if (remux.status === 0 && getValidFileSize('video.mp4') > 50000) return true
+
+  const transcode = spawnSync(
+    'ffmpeg',
+    ['-y', '-i', best, '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', 'video.mp4'],
+    { stdio: 'inherit' }
+  )
+  return transcode.status === 0 && getValidFileSize('video.mp4') > 50000
+}
+
+function downloadWithYtDlp(url, referer = '', cookieHeader = '') {
+  cleanupLocalFiles()
+  const args = [
+    '--no-warnings',
+    '--no-playlist',
+    '--no-check-certificates',
+    '--user-agent',
+    CHROME_UA,
+    '-f',
+    'bv*+ba/b',
+    '--merge-output-format',
+    'mp4',
+    '-o',
+    'video.%(ext)s',
+  ]
+  if (referer) {
+    args.push('--referer', referer)
+  }
+  if (cookieHeader) {
+    args.push('--add-header', `Cookie: ${cookieHeader}`)
+  }
+  args.push(url)
+
+  console.log(`Running yt-dlp on: ${url.slice(0, 90)}...`)
+  const res = spawnSync('yt-dlp', args, { stdio: 'inherit' })
+  if (res.status === 0 && ensureMp4Output()) {
+    return true
+  }
+  return false
+}
+
+function downloadWithFfmpeg(streamUrl, referer = '', cookieHeader = '') {
+  cleanupLocalFiles()
+  let headerStr = `User-Agent: ${CHROME_UA}\r\n`
+  if (referer) {
+    try {
+      const origin = new URL(referer).origin
+      headerStr += `Referer: ${referer}\r\nOrigin: ${origin}\r\n`
+    } catch {
+      headerStr += `Referer: ${referer}\r\n`
+    }
+  }
+  if (cookieHeader) {
+    headerStr += `Cookie: ${cookieHeader}\r\n`
+  }
+
+  console.log(`Running ffmpeg on: ${streamUrl.slice(0, 90)}...`)
+  const copyArgs = [
+    '-y',
+    '-headers',
+    headerStr,
+    '-i',
+    streamUrl,
+    '-c',
+    'copy',
+    '-bsf:a',
+    'aac_adtstoasc',
+    'video.mp4',
+  ]
+  let res = spawnSync('ffmpeg', copyArgs, { stdio: 'inherit' })
+  if (res.status === 0 && getValidFileSize('video.mp4') > 50000) return true
+
+  cleanupLocalFiles()
+  res = spawnSync(
+    'ffmpeg',
+    ['-y', '-headers', headerStr, '-i', streamUrl, '-c', 'copy', 'video.mp4'],
+    { stdio: 'inherit' }
+  )
+  return res.status === 0 && getValidFileSize('video.mp4') > 50000
+}
+
+function downloadWithCurl(directUrl, referer = '', cookieHeader = '') {
+  cleanupLocalFiles()
+  const args = ['-L', '-sS', '-A', CHROME_UA]
+  if (referer) args.push('-e', referer)
+  if (cookieHeader) args.push('-H', `Cookie: ${cookieHeader}`)
+  args.push('-o', 'video.mp4', directUrl)
+
+  console.log(`Running curl on: ${directUrl.slice(0, 90)}...`)
+  const res = spawnSync('curl', args, { stdio: 'inherit' })
+  if (res.status !== 0 || getValidFileSize('video.mp4') <= 50000) return false
+
+  // Ensure it's not an HTML error page saved as .mp4
+  const head = fs.readFileSync('video.mp4').subarray(0, 200).toString('utf8').toLowerCase()
+  if (head.includes('<html') || head.includes('<!doctype')) {
+    cleanupLocalFiles()
+    return false
+  }
+  return true
+}
+
+function downloadStreamCandidate(streamUrl, referer = '', cookieHeader = '') {
+  if (!streamUrl) return false
+  if (downloadWithYtDlp(streamUrl, referer, cookieHeader)) return true
+  if (downloadWithFfmpeg(streamUrl, referer, cookieHeader)) return true
+  if (!streamUrl.toLowerCase().includes('.m3u8')) {
+    if (downloadWithCurl(streamUrl, referer, cookieHeader)) return true
+  }
+  return false
+}
+
+function isLikelyVideoStream(u) {
+  if (!u || typeof u !== 'string' || !u.startsWith('http')) return false
+  const lower = u.toLowerCase()
+  if (/\.(jpg|jpeg|png|webp|gif|svg|css|js|woff|woff2|vtt|srt|ico|json)(\?|$)/i.test(lower)) {
+    return false
+  }
+  if (/(doubleclick|googlesyndication|adservice|popads|exoclick|juicyads|trafficjunky|vast|ima3)/i.test(lower)) {
+    return false
+  }
+  return (
+    /\.(m3u8|mp4|webm|mov|mkv)(\?|$)/i.test(lower) ||
+    lower.includes('master.m3u8') ||
+    lower.includes('/hls/')
+  )
+}
+
+function unpackDeanEdwards(packedHtml) {
+  const unpackedChunks = []
+  const rx = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([\s\S]*?)'\.split\('\|'\)/g
+  let match
+  while ((match = rx.exec(packedHtml)) !== null) {
+    try {
+      const p = match[1].replace(/\\'/g, "'")
+      const a = Number(match[2])
+      let c = Number(match[3])
+      const k = match[4].split('|')
+      const encode = (num) =>
+        (num < a ? '' : encode(Math.floor(num / a))) +
+        ((num = num % a) > 35 ? String.fromCharCode(num + 29) : num.toString(36))
+      const dict = {}
+      while (c--) {
+        if (k[c]) dict[encode(c)] = k[c]
+      }
+      const unpacked = p.replace(/\b\w+\b/g, (w) => dict[w] || w)
+      unpackedChunks.push(unpacked)
+    } catch {
+      // ignore malformed block
+    }
+  }
+  return unpackedChunks.join('\n')
+}
+
+async function extractViaPlaywright(embedUrl) {
+  console.log(`Layer 2 (Playwright sniffer) opening: ${embedUrl}`)
+  const { chromium } = await import('playwright')
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
+  })
+
+  try {
+    const context = await browser.newContext({
+      userAgent: CHROME_UA,
+      viewport: { width: 1280, height: 720 },
+    })
+    const page = await context.newPage()
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined })
+    })
+
+    const foundStreams = []
+    const recordCandidate = (u, reqHeaders = {}) => {
+      if (!isLikelyVideoStream(u)) return
+      if (!foundStreams.some((x) => x.url === u)) {
+        foundStreams.push({
+          url: u,
+          referer: reqHeaders.referer || page.url() || embedUrl,
+        })
+      }
+    }
+
+    page.on('request', (req) => {
+      recordCandidate(req.url(), req.headers())
+    })
+    page.on('response', (res) => {
+      const ct = (res.headers()['content-type'] || '').toLowerCase()
+      const url = res.url()
+      if (ct.includes('mpegurl') || ct.includes('video/mp4') || isLikelyVideoStream(url)) {
+        recordCandidate(url, res.request().headers())
+      }
+    })
+
+    await page.goto(embedUrl, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {})
+    await page.waitForTimeout(2500)
+
+    // Click center & common play buttons across frames to trigger player
+    if (foundStreams.length === 0) {
+      await page.mouse.click(640, 360).catch(() => {})
+      await page.waitForTimeout(1200)
+      await page.mouse.click(640, 360).catch(() => {})
+
+      for (const frame of page.frames()) {
+        for (const sel of ['.vjs-big-play-button', '.plyr__control--overlaid', 'button[aria-label*="play" i]', '#play', '[class*="play"]']) {
+          try {
+            const btn = frame.locator(sel).first()
+            if (await btn.isVisible({ timeout: 300 })) {
+              await btn.click({ timeout: 800 }).catch(() => {})
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      await page.waitForTimeout(4500)
+    }
+
+    // Check DOM <video> and <source> tags across all frames
+    for (const frame of page.frames()) {
+      try {
+        const srcs = await frame.evaluate(() =>
+          Array.from(document.querySelectorAll('video, source'))
+            .map((el) => el.getAttribute('src') || el.src || '')
+            .filter(Boolean)
+        )
+        for (const s of srcs) recordCandidate(s, { referer: frame.url() || embedUrl })
+      } catch {
+        // ignore cross-origin frame
+      }
+    }
+
+    const cookies = await context.cookies().catch(() => [])
+    const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
+
+    // Prefer master m3u8 / m3u8 / mp4
+    foundStreams.sort((a, b) => {
+      const score = (u) =>
+        u.includes('master.m3u8') ? 3 : u.includes('.m3u8') ? 2 : u.includes('.mp4') ? 1 : 0
+      return score(b.url) - score(a.url)
+    })
+
+    for (const item of foundStreams) {
+      if (downloadStreamCandidate(item.url, item.referer, cookieHeader)) {
+        return true
+      }
+    }
+    return false
+  } finally {
+    await browser.close().catch(() => {})
+  }
+}
+
+async function extractViaHtmlAndApi(embedUrl) {
+  console.log(`Layer 3 (HTML / Packed-JS / API fallback) checking: ${embedUrl}`)
+  let currentUrl = embedUrl
+  const candidates = []
+
+  // Try Vidara /api/stream directly if URL looks like vidara
+  const codeMatch = embedUrl.match(/(?:\/e\/|\/v\/|\/)([a-zA-Z0-9_-]{8,})/i)
+  const filecode = codeMatch?.[1] || ''
+  if (filecode && (embedUrl.includes('vidara') || embedUrl.includes('giobeqw'))) {
+    for (const origin of [new URL(embedUrl).origin, 'https://vidara.so']) {
+      try {
+        const res = await fetch(`${origin}/api/stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': CHROME_UA, Referer: embedUrl },
+          body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
+        }).then((r) => r.json())
+
+        const list = [
+          res?.url,
+          res?.stream_url,
+          res?.hls,
+          res?.mp4,
+          ...(Array.isArray(res?.sources) ? res.sources.map((s) => s?.url || s?.file) : []),
+        ]
+        for (const u of list) {
+          if (typeof u === 'string' && u.startsWith('http')) candidates.push(u)
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+
+  for (let hop = 0; hop < 3; hop++) {
+    const html = await fetch(currentUrl, {
+      headers: { 'User-Agent': CHROME_UA, Referer: embedUrl },
+    })
+      .then((r) => r.text())
+      .catch(() => '')
+
+    if (!html) break
+
+    const unpacked = unpackDeanEdwards(html)
+    const decodedB64 = []
+    const b64Rx = /atob\(\s*['"]([A-Za-z0-9+/=]{16,})['"]\s*\)/g
+    let m
+    while ((m = b64Rx.exec(html + '\n' + unpacked)) !== null) {
+      try {
+        decodedB64.push(Buffer.from(m[1], 'base64').toString('utf8'))
+      } catch {
+        // ignore
+      }
+    }
+
+    const combined = [html, unpacked, ...decodedB64].join('\n')
+    const urlRx = /(https?:\\?\/\\?\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?)/gi
+    let uMatch
+    while ((uMatch = urlRx.exec(combined)) !== null) {
+      const cleaned = uMatch[1].replace(/\\\//g, '/').replace(/&amp;/g, '&')
+      if (isLikelyVideoStream(cleaned) && !candidates.includes(cleaned)) {
+        candidates.push(cleaned)
+      }
+    }
+
+    const jsRedir =
+      html.match(/window\.location(?:\.href)?\s*=\s*['"](https?:\/\/[^'"]+)['"]/i) ||
+      html.match(/window\.location\.replace\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i)
+
+    if (jsRedir?.[1] && jsRedir[1] !== currentUrl && candidates.length === 0) {
+      currentUrl = jsRedir[1]
+      continue
+    }
+    break
+  }
+
+  for (const streamUrl of candidates) {
+    if (downloadStreamCandidate(streamUrl, currentUrl)) return true
+  }
+  return false
+}
+
+async function acquireVideoFile() {
+  // Manual 1DM raw link mode
+  if (MANUAL_RAW_URL) {
+    const ref = SOURCE_URLS[0] || ''
+    if (downloadStreamCandidate(MANUAL_RAW_URL, ref)) return true
+    throw new Error('Failed to download the provided manual raw link (likely IP-locked or expired).')
+  }
+
+  if (SOURCE_URLS.length === 0) {
+    throw new Error('No source embed URL or manual raw link provided.')
+  }
+
+  // Layer 4: try primary active embed URL, then automatically fall back through alternate active embed URLs
+  for (const embedUrl of SOURCE_URLS) {
+    console.log(`\n=== Trying active source: ${embedUrl} ===`)
+
+    // Layer 1: yt-dlp native extractor
+    if (downloadWithYtDlp(embedUrl, embedUrl)) {
+      console.log('Success via Layer 1 (yt-dlp)!')
+      return true
+    }
+
+    // Layer 2: Playwright headless Chromium network sniffer
+    if (await extractViaPlaywright(embedUrl)) {
+      console.log('Success via Layer 2 (Playwright)!')
+      return true
+    }
+
+    // Layer 3: HTML / Packed-JS / Base64 / Host stream API fallback
+    if (await extractViaHtmlAndApi(embedUrl)) {
+      console.log('Success via Layer 3 (HTML/Unpacker/API)!')
+      return true
+    }
+  }
+
+  throw new Error('All 4 extraction layers failed across all active embed URLs. Try pasting a fresh 1DM raw link.')
+}
+
+function cleanFilecode(val) {
+  if (!val) return ''
+  let s = String(val).trim().split('?')[0]
+  const lastHttp = s.lastIndexOf('http')
+  if (lastHttp > 0) s = s.slice(lastHttp)
+  const match = s.match(/(?:\/e\/|\/v\/|\/file\/|\/d\/|\/f\/)([a-zA-Z0-9_-]+)/i)
+  if (match?.[1] && !match[1].startsWith('http')) return match[1]
+  if (s.startsWith('http')) {
+    const parts = s.split('/').filter(Boolean)
+    return parts[parts.length - 1] || ''
+  }
+  return s
+}
+
+function extractReturnedFilecode(res) {
+  if (!res) return ''
+  if (typeof res.result === 'string' && res.result.length >= 5) return cleanFilecode(res.result)
+  if (typeof res.data === 'string' && res.data.length >= 5) return cleanFilecode(res.data)
+  const candidates = [
+    Array.isArray(res.data) ? res.data[0] : res.data,
+    Array.isArray(res.result) ? res.result[0] : res.result,
+    Array.isArray(res.files) ? res.files[0] : res.files,
+    res,
+  ]
+  for (const obj of candidates) {
+    if (!obj || typeof obj !== 'object') continue
+    const raw = obj.filecode || obj.file_code || obj.code || obj.video_code || obj.link
+    const cleaned = cleanFilecode(raw)
+    if (cleaned && cleaned.length >= 5) return cleaned
+  }
+  return ''
+}
+
+function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRes = null) {
+  const pureCode = cleanFilecode(filecode)
+  const fallbackDom = DEFAULT_DOMAINS[hostType] || `https://${hostType}.com`
+  const cleanDomain = (embedDomain || fallbackDom).replace(/\/+$/, '')
+
+  for (const obj of [infoObj, uploadRes]) {
+    if (!obj || typeof obj !== 'object') continue
+    const iframeSrcMatch =
+      typeof obj.embed_code === 'string'
+        ? obj.embed_code.match(/src=["']([^"']+)["']/i)?.[1]
+        : ''
+    const candidates = [
+      obj.embed_url,
+      obj.file_embed_url,
+      obj.player_url,
+      obj.file_link,
+      obj.link,
+      obj.embed,
+      obj.url,
+      iframeSrcMatch,
+    ].filter((u) => typeof u === 'string' && u.trim())
+
+    for (const rawUrl of candidates) {
+      try {
+        const parsed = rawUrl.startsWith('http')
+          ? new URL(rawUrl.trim())
+          : new URL(rawUrl.trim(), cleanDomain)
+        const pathname = parsed.pathname.replace(/^\/d\//i, '/e/')
+        if (pathname && pureCode && pathname.includes(pureCode) && !pathname.includes('http')) {
+          return `${cleanDomain}${pathname}`
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const slug = String(obj.slug || obj.file_slug || '').trim()
+    if (slug && pureCode) return `${cleanDomain}/e/${pureCode}/${slug}`
+  }
+
+  return `${cleanDomain}/e/${pureCode}`
+}
+
+function detectHostType(url, knownHostnames) {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    if (knownHostnames[host]) return knownHostnames[host]
+    if (host.includes('vidara')) return 'vidara'
+    if (host.includes('byse')) return 'byse'
+    if (host.includes('lulu')) return 'lulu'
+    if (host.includes('voe')) return 'voe'
+    if (
+      host.includes('dood') ||
+      host.includes('ds2play') ||
+      host.includes('d000d') ||
+      host.includes('do7go')
+    ) {
+      return 'dood'
+    }
+  } catch {
+    // ignore
+  }
+  return 'unknown'
+}
+
+async function uploadToTargetHost(apiRow, activeDomain) {
+  const hostType = apiRow.host_type.toLowerCase().trim()
+  const baseUrl = apiRow.base_url.replace(/\/+$/, '')
+  const key = apiRow.api_key.trim()
+
+  const serverEndpoint =
+    hostType === 'vidara'
+      ? `${baseUrl}/upload/server?api_key=${encodeURIComponent(key)}`
+      : `${baseUrl}/upload/server?key=${encodeURIComponent(key)}`
+
+  console.log(`Fetching upload server for ${hostType}...`)
+  const srvRes = await fetch(serverEndpoint, { cache: 'no-store' }).then((r) => r.json())
+  let uploadUrl =
+    (typeof srvRes?.result === 'string' ? srvRes.result : '') ||
+    srvRes?.result?.upload_server ||
+    srvRes?.data?.upload_server ||
+    srvRes?.upload_server ||
+    ''
+
+  if (!uploadUrl || !uploadUrl.startsWith('http')) {
+    throw new Error(`Invalid upload server response from ${hostType}: ${JSON.stringify(srvRes)}`)
+  }
+
+  if (hostType === 'dood' && !uploadUrl.includes('?')) {
+    uploadUrl = `${uploadUrl}?${key}`
+  }
+
+  console.log(`Uploading video.mp4 (${Math.round(getValidFileSize('video.mp4') / 1024 / 1024 * 10) / 10} MB) to ${uploadUrl}...`)
+
+  const curlArgs = ['-sS', '-X', 'POST']
+  if (hostType === 'vidara' || hostType === 'dood') {
+    curlArgs.push('-F', `api_key=${key}`)
+  } else {
+    curlArgs.push('-F', `key=${key}`)
+  }
+  if (VIDEO_TITLE && (hostType === 'lulu' || hostType === 'byse')) {
+    curlArgs.push('-F', `file_title=${VIDEO_TITLE}`)
+  }
+  curlArgs.push('-F', 'file=@video.mp4', uploadUrl)
+
+  const rawUploadOut = execFileSync('curl', curlArgs, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+  let uploadJson = null
+  try {
+    uploadJson = JSON.parse(rawUploadOut)
+  } catch {
+    // ignore
+  }
+
+  let newFilecode = extractReturnedFilecode(uploadJson)
+  if (!newFilecode) {
+    // Some hosts return HTML or plain text containing filecode
+    const fallbackMatch = rawUploadOut.match(/name=["']fn["'][^>]*>([^<]+)</i)
+    if (fallbackMatch?.[1]) newFilecode = fallbackMatch[1].trim()
+  }
+
+  if (!newFilecode) {
+    throw new Error(`Upload to ${hostType} did not return filecode: ${rawUploadOut.slice(0, 300)}`)
+  }
+
+  // Rename & check file info for full embed URL
+  let infoObj = null
+  if (hostType === 'vidara') {
+    if (VIDEO_TITLE) {
+      await fetch(
+        `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(newFilecode)}&title=${encodeURIComponent(VIDEO_TITLE)}`
+      ).catch(() => {})
+    }
+  } else if (hostType === 'byse') {
+    if (VIDEO_TITLE) {
+      await fetch(
+        `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}&file_title=${encodeURIComponent(VIDEO_TITLE)}&title=${encodeURIComponent(VIDEO_TITLE)}`
+      ).catch(() => {})
+    }
+    const infoRes = await fetch(
+      `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}`
+    ).then((r) => r.json()).catch(() => null)
+    infoObj = Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result
+  } else {
+    if (VIDEO_TITLE) {
+      await fetch(
+        `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}&title=${encodeURIComponent(VIDEO_TITLE)}`
+      ).catch(() => {})
+    }
+  }
+
+  const newEmbedUrl = buildFullEmbedUrl(activeDomain, hostType, newFilecode, infoObj, uploadJson)
+  console.log(`Uploaded successfully! New embed URL: ${newEmbedUrl}`)
+  return newEmbedUrl
+}
+
+async function main() {
+  const [apis, domains] = await Promise.all([
+    sbFetch(`host_apis?host_type=eq.${encodeURIComponent(TARGET_HOST)}&is_active=eq.true&limit=1`),
+    sbFetch('host_domains?select=domain,host_type,is_active'),
+  ])
+
+  const targetApi = apis?.[0]
+  if (!targetApi?.api_key) {
+    throw new Error(`No active ${TARGET_HOST.toUpperCase()} API found in Supabase host_apis.`)
+  }
+
+  const knownHostnames = {}
+  let activeTargetDomain = ''
+  for (const row of domains || []) {
+    const t = String(row.host_type || '').toLowerCase()
+    const dom = String(row.domain || '').trim().replace(/\/+$/, '')
+    if (!dom) continue
+    try {
+      knownHostnames[new URL(dom).hostname.toLowerCase()] = t
+      if (t === TARGET_HOST && row.is_active) activeTargetDomain = dom
+    } catch {
+      // ignore
+    }
+  }
+
+  await acquireVideoFile()
+  const newEmbedUrl = await uploadToTargetHost(targetApi, activeTargetDomain)
+
+  if (VIDEO_ID && VIDEO_ID !== 'manual') {
+    const rows = await sbFetch(`videos?id=eq.${encodeURIComponent(VIDEO_ID)}&select=id,video_url`)
+    const currentVideoUrl = String(rows?.[0]?.video_url || '')
+    const existingUrls = currentVideoUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean)
+
+    let replaced = false
+    const mergedUrls = existingUrls.map((u) => {
+      const t = detectHostType(u, knownHostnames)
+      if (!replaced && t === TARGET_HOST) {
+        replaced = true
+        return newEmbedUrl
+      }
+      return u
+    })
+
+    if (!replaced) {
+      if (TARGET_HOST === 'vidara') mergedUrls.unshift(newEmbedUrl)
+      else mergedUrls.push(newEmbedUrl)
+    }
+
+    await sbFetch(`videos?id=eq.${encodeURIComponent(VIDEO_ID)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ video_url: mergedUrls.join(',') }),
+    })
+    console.log(`Updated Supabase video #${VIDEO_ID} successfully!`)
+  }
+}
+
+main().catch((err) => {
+  console.error('RELAY FAILED:', err.message)
+  process.exit(1)
+})

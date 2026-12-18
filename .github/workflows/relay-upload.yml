@@ -1,34 +1,66 @@
 name: Free Runner Relay Upload
+run-name: "Relay #${{ inputs.video_id || 'manual' }} -> ${{ inputs.target_host }} [${{ inputs.job_tag || github.run_id }}]"
 
 on:
   workflow_dispatch:
     inputs:
-      url:
-        description: 'Direct MP4 URL'
+      video_id:
+        description: 'Supabase Video ID'
+        required: true
+      source_urls:
+        description: 'Comma-separated active embed URLs'
+        required: false
+        default: ''
+      manual_raw_url:
+        description: 'Optional direct raw MP4/M3U8 URL (e.g. from 1DM)'
+        required: false
+        default: ''
+      target_host:
+        description: 'Target host type (vidara, byse, voe, dood, lulu, etc.)'
         required: true
       title:
         description: 'Video Title'
         required: false
         default: 'video'
-      host:
-        description: 'Target host (vidara or byse)'
+      job_tag:
+        description: 'Unique job tracking tag'
         required: false
-        default: 'vidara'
+        default: ''
 
 jobs:
-  upload:
+  relay:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - name: Download & Relay Upload
-        env:
-          VIDARA_API_KEY: ${{ secrets.VIDARA_API_KEY }}
-          BYSE_API_KEY: ${{ secrets.BYSE_API_KEY }}
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install yt-dlp, ffmpeg & Playwright Chromium
         run: |
-          curl -L -s -o video.mp4 "${{ github.event.inputs.url }}"
-          if [ "${{ github.event.inputs.host }}" = "vidara" ]; then
-            SRV=$(curl -s "https://api.vidara.so/v1/upload/server?api_key=${VIDARA_API_KEY}" | jq -r '.result.upload_server // .data.upload_server')
-            curl -F "api_key=${VIDARA_API_KEY}" -F "file=@video.mp4" "$SRV"
-          else
-            SRV=$(curl -s "https://api.byse.sx/upload/server?key=${BYSE_API_KEY}" | jq -r '.result.upload_server // .result')
-            curl -F "key=${BYSE_API_KEY}" -F "file=@video.mp4" "$SRV"
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           fi
+          sudo curl -L -s https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+          sudo chmod a+rx /usr/local/bin/yt-dlp
+          npm install --no-save playwright
+          npx playwright install chromium
+
+      - name: Extract, Download, Merge & Upload to Target Host
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VIDEO_ID: ${{ inputs.video_id }}
+          SOURCE_URLS: ${{ inputs.source_urls }}
+          MANUAL_RAW_URL: ${{ inputs.manual_raw_url }}
+          TARGET_HOST: ${{ inputs.target_host }}
+          VIDEO_TITLE: ${{ inputs.title }}
+        run: node .github/scripts/relay.mjs
+
+      - name: Cleanup temp video files
+        if: always()
+        run: rm -f video.* raw_video* *.mp4 *.mkv *.webm *.ts *.part *.m3u8
