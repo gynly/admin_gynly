@@ -16,6 +16,7 @@ import {
   Plus,
   Film,
   Check,
+  Zap,
 } from 'lucide-react'
 
 interface VideoItem {
@@ -46,6 +47,14 @@ interface ReconcileJobState {
   status: 'pending' | 'dispatching' | 'queued' | 'in_progress' | 'done' | 'error'
   stepName: string
   htmlUrl?: string
+}
+
+interface PendingRunnerJob {
+  jobTag: string
+  videoId: number
+  syncedViaRemote: string[]
+  runnerTargets: string[]
+  latestVideoUrl: string
 }
 
 const KNOWN_HOST_STYLES: Record<string, { short: string; badgeCls: string; accentBorder: string }> = {
@@ -123,11 +132,18 @@ export default function ReconcilePage() {
   const [scanning, setScanning] = useState(false)
   const [scanProgress, setScanProgress] = useState({ done: 0, total: 0 })
 
-  const [concurrency, setConcurrency] = useState<1 | 2>(2)
+  const [dispatchMode, setDispatchMode] = useState<'bulk' | 5 | 2>('bulk')
+  const [isDispatching, setIsDispatching] = useState(false)
   const [isReconciling, setIsReconciling] = useState(false)
   const [jobStates, setJobStates] = useState<Record<number, ReconcileJobState>>({})
+  const [pendingRunnerCount, setPendingRunnerCount] = useState(0)
   const [reconcileSummary, setReconcileSummary] = useState<{ done: number; total: number } | null>(null)
+
   const stopRequestedRef = useRef(false)
+  const pendingRunnerJobsRef = useRef<Record<string, PendingRunnerJob>>({})
+  const completedIdsRef = useRef<Set<number>>(new Set())
+  const totalTasksRef = useRef(0)
+  const isDispatchingRef = useRef(false)
 
   const runFullScan = async (videoList: VideoItem[], force = false) => {
     if (videoList.length === 0) return
@@ -309,7 +325,109 @@ export default function ReconcilePage() {
     }
   }
 
-  const processSingleReconcileTask = async (task: {
+  const markTaskFinished = (vidId: number) => {
+    completedIdsRef.current.add(vidId)
+    setReconcileSummary({
+      done: completedIdsRef.current.size,
+      total: totalTasksRef.current,
+    })
+  }
+
+  // Single Batch Poller for ALL dispatched GitHub Runner jobs
+  useEffect(() => {
+    if (!isReconciling || pendingRunnerCount === 0) return
+
+    const timer = setInterval(async () => {
+      const entries = Object.values(pendingRunnerJobsRef.current)
+      if (entries.length === 0) return
+
+      try {
+        const res = await fetch('/api/relay-upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'batch_status',
+            jobs: entries.map((e) => ({ jobTag: e.jobTag, videoId: e.videoId })),
+          }),
+        })
+
+        if (!res.ok) return
+        const data = await res.json()
+        const results = data?.results || {}
+
+        let changedCount = false
+
+        for (const job of entries) {
+          const r = results[job.jobTag]
+          if (!r) continue
+
+          if (r.status !== 'completed') {
+            setJobStates((prev) => ({
+              ...prev,
+              [job.videoId]: {
+                status: r.status === 'in_progress' ? 'in_progress' : 'queued',
+                stepName: r.stepName || 'Running relay...',
+                htmlUrl: r.htmlUrl,
+              },
+            }))
+            continue
+          }
+
+          delete pendingRunnerJobsRef.current[job.jobTag]
+          changedCount = true
+
+          const nextUrl = r.updatedVideoUrl || job.latestVideoUrl
+          if (r.updatedVideoUrl) {
+            setVideos((prev) =>
+              prev.map((v) =>
+                v.id === job.videoId ? { ...v, video_url: r.updatedVideoUrl } : v
+              )
+            )
+          }
+
+          refreshVideoStatus(job.videoId, nextUrl)
+
+          if (r.conclusion === 'success') {
+            const allSynced = [...job.syncedViaRemote, ...job.runnerTargets]
+            setJobStates((prev) => ({
+              ...prev,
+              [job.videoId]: {
+                status: 'done',
+                stepName: `Synced (${allSynced.join(', ').toUpperCase()})`,
+                htmlUrl: r.htmlUrl,
+              },
+            }))
+          } else {
+            setJobStates((prev) => ({
+              ...prev,
+              [job.videoId]: {
+                status: 'error',
+                stepName: `Failed (${r.conclusion || 'error'})`,
+                htmlUrl: r.htmlUrl,
+              },
+            }))
+          }
+
+          markTaskFinished(job.videoId)
+        }
+
+        if (changedCount) {
+          const remaining = Object.keys(pendingRunnerJobsRef.current).length
+          setPendingRunnerCount(remaining)
+          if (remaining === 0 && !isDispatchingRef.current) {
+            setIsReconciling(false)
+          }
+        }
+      } catch {
+        // retry next tick
+      }
+    }, 6000)
+
+    return () => clearInterval(timer)
+  }, [isReconciling, pendingRunnerCount])
+
+  // Step 1 (Remote Upload) + Non-blocking Step 2 Dispatch (GitHub Runner)
+  const dispatchSingleReconcileTask = async (task: {
     video: VideoItem
     sourceUrls: string
     targetHosts: string[]
@@ -362,7 +480,8 @@ export default function ReconcilePage() {
           const transferCode = String(step1Data.transferCode)
           let resolvedViaPoll = false
 
-          for (let attempt = 0; attempt < 25; attempt++) {
+          for (let attempt = 0; attempt < 12; attempt++) {
+            if (stopRequestedRef.current) break
             await new Promise((r) => setTimeout(r, 3000))
             const pollParams = new URLSearchParams({
               checkUpload: '1',
@@ -429,15 +548,42 @@ export default function ReconcilePage() {
           stepName: `Synced via Remote (${syncedViaRemote.join(', ').toUpperCase()})`,
         },
       }))
+      markTaskFinished(vidId)
       return
     }
 
-    // STEP 2: Fallback to GitHub Runner Relay for remaining targets
+    if (stopRequestedRef.current) {
+      setJobStates((prev) => ({
+        ...prev,
+        [vidId]: {
+          status: 'error',
+          stepName: 'Stopped before Runner dispatch',
+        },
+      }))
+      markTaskFinished(vidId)
+      return
+    }
+
+    // If user chose 2x or 5x throttled mode, wait until an active slot opens
+    if (dispatchMode !== 'bulk') {
+      while (
+        !stopRequestedRef.current &&
+        Object.keys(pendingRunnerJobsRef.current).length >= dispatchMode
+      ) {
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+      if (stopRequestedRef.current) {
+        markTaskFinished(vidId)
+        return
+      }
+    }
+
+    // STEP 2: Fire-and-Track Dispatch to GitHub Runner (NO waiting for runner completion!)
     setJobStates((prev) => ({
       ...prev,
       [vidId]: {
         status: 'dispatching',
-        stepName: `Step 2: Dispatching ${remainingRunnerTargets.join(', ').toUpperCase()} to Runner...`,
+        stepName: `Step 2: Dispatching ${remainingRunnerTargets.join(', ').toUpperCase()}...`,
       },
     }))
 
@@ -462,74 +608,23 @@ export default function ReconcilePage() {
             stepName: dispatchData?.error || 'Dispatch failed',
           },
         }))
+        markTaskFinished(vidId)
         return
       }
 
-      const jobTag = dispatchData.jobTag
+      const jobTag = String(dispatchData.jobTag)
+      pendingRunnerJobsRef.current[jobTag] = {
+        jobTag,
+        videoId: vidId,
+        syncedViaRemote,
+        runnerTargets: remainingRunnerTargets,
+        latestVideoUrl,
+      }
+      setPendingRunnerCount(Object.keys(pendingRunnerJobsRef.current).length)
+
       setJobStates((prev) => ({
         ...prev,
         [vidId]: { status: 'queued', stepName: 'Queued on GitHub Runner...' },
-      }))
-
-      for (let attempt = 0; attempt < 300; attempt++) {
-        await new Promise((r) => setTimeout(r, 5000))
-
-        const pollParams = new URLSearchParams({
-          jobTag,
-          videoId: String(vidId),
-        })
-        const pollRes = await fetch(`/api/relay-upload?${pollParams.toString()}`).catch(() => null)
-        if (!pollRes || !pollRes.ok) continue
-
-        const pollData = await pollRes.json()
-        if (pollData.status !== 'completed') {
-          setJobStates((prev) => ({
-            ...prev,
-            [vidId]: {
-              status: pollData.status === 'in_progress' ? 'in_progress' : 'queued',
-              stepName: pollData.stepName || 'Running relay...',
-              htmlUrl: pollData.htmlUrl,
-            },
-          }))
-          continue
-        }
-
-        const nextUrl = pollData.updatedVideoUrl || latestVideoUrl
-        if (pollData.updatedVideoUrl) {
-          latestVideoUrl = pollData.updatedVideoUrl
-          setVideos((prev) =>
-            prev.map((v) => (v.id === vidId ? { ...v, video_url: pollData.updatedVideoUrl } : v))
-          )
-        }
-
-        await refreshVideoStatus(vidId, nextUrl)
-
-        if (pollData.conclusion === 'success') {
-          const allSynced = [...syncedViaRemote, ...remainingRunnerTargets]
-          setJobStates((prev) => ({
-            ...prev,
-            [vidId]: {
-              status: 'done',
-              stepName: `Synced (${allSynced.join(', ').toUpperCase()})`,
-              htmlUrl: pollData.htmlUrl,
-            },
-          }))
-        } else {
-          setJobStates((prev) => ({
-            ...prev,
-            [vidId]: {
-              status: 'error',
-              stepName: `Failed (${pollData.conclusion || 'error'})`,
-              htmlUrl: pollData.htmlUrl,
-            },
-          }))
-        }
-        return
-      }
-
-      setJobStates((prev) => ({
-        ...prev,
-        [vidId]: { status: 'error', stepName: 'Timed out waiting for runner' },
       }))
     } catch (err) {
       setJobStates((prev) => ({
@@ -539,6 +634,7 @@ export default function ReconcilePage() {
           stepName: err instanceof Error ? err.message : 'Unexpected error',
         },
       }))
+      markTaskFinished(vidId)
     }
   }
 
@@ -546,6 +642,11 @@ export default function ReconcilePage() {
     if (isReconciling || filteredQueue.length === 0) return
 
     stopRequestedRef.current = false
+    pendingRunnerJobsRef.current = {}
+    completedIdsRef.current = new Set()
+    setPendingRunnerCount(0)
+    setIsDispatching(true)
+    isDispatchingRef.current = true
     setIsReconciling(true)
 
     const tasks = filteredQueue.map((q) => ({
@@ -554,29 +655,42 @@ export default function ReconcilePage() {
       targetHosts: q.missingTargets,
     }))
 
+    totalTasksRef.current = tasks.length
     setReconcileSummary({ done: 0, total: tasks.length })
 
     let cursor = 0
-    let finishedCount = 0
+    const workerCount =
+      dispatchMode === 'bulk' ? Math.min(6, tasks.length) : Math.min(dispatchMode, tasks.length)
 
-    const worker = async () => {
+    const worker = async (workerIdx: number) => {
+      // Slight stagger per worker so GitHub workflow_dispatch does not spike at 0ms
+      await new Promise((r) => setTimeout(r, workerIdx * 180))
       while (!stopRequestedRef.current) {
         const idx = cursor++
         if (idx >= tasks.length) break
-        await processSingleReconcileTask(tasks[idx])
-        finishedCount++
-        setReconcileSummary({ done: finishedCount, total: tasks.length })
+        await dispatchSingleReconcileTask(tasks[idx])
+        await new Promise((r) => setTimeout(r, 150))
       }
     }
 
-    const workerCount = Math.min(concurrency, tasks.length)
-    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    await Promise.all(Array.from({ length: workerCount }, (_, idx) => worker(idx)))
 
-    setIsReconciling(false)
+    setIsDispatching(false)
+    isDispatchingRef.current = false
+
+    if (Object.keys(pendingRunnerJobsRef.current).length === 0) {
+      setIsReconciling(false)
+    }
   }
 
   const handleStopReconcile = () => {
     stopRequestedRef.current = true
+    if (!isDispatchingRef.current) {
+      // All dispatches are already done; stop tracking cleanly
+      pendingRunnerJobsRef.current = {}
+      setPendingRunnerCount(0)
+      setIsReconciling(false)
+    }
   }
 
   const totalPendingUploads = filteredQueue.reduce(
@@ -603,7 +717,7 @@ export default function ReconcilePage() {
               Reconcile Hosts
             </h1>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
-              Tries fast Remote Upload first, then GitHub Runner Relay across {videos.length} published videos
+              Bulk Remote Upload + Parallel GitHub Runner Relay across {videos.length} published videos
             </p>
           </div>
 
@@ -736,25 +850,38 @@ export default function ReconcilePage() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="text-slate-400 dark:text-zinc-500">Speed:</span>
+            <span className="text-slate-400 dark:text-zinc-500">Mode:</span>
             <button
               type="button"
               disabled={isReconciling}
-              onClick={() => setConcurrency(1)}
-              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                concurrency === 1
-                  ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
+              onClick={() => setDispatchMode('bulk')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold cursor-pointer ${
+                dispatchMode === 'bulk'
+                  ? 'bg-[#EE6C4D] text-white'
                   : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
               }`}
             >
-              1x
+              <Zap className="w-3 h-3" />
+              Bulk (All)
             </button>
             <button
               type="button"
               disabled={isReconciling}
-              onClick={() => setConcurrency(2)}
+              onClick={() => setDispatchMode(5)}
               className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                concurrency === 2
+                dispatchMode === 5
+                  ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
+                  : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
+              }`}
+            >
+              5x
+            </button>
+            <button
+              type="button"
+              disabled={isReconciling}
+              onClick={() => setDispatchMode(2)}
+              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                dispatchMode === 2
                   ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
                   : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
               }`}
@@ -870,7 +997,11 @@ export default function ReconcilePage() {
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
                 <span>
-                  {isReconciling ? 'Reconciling (Remote → Runner)...' : 'Reconcile Run Complete'}
+                  {isDispatching
+                    ? 'Dispatching Step 1 & Step 2...'
+                    : isReconciling
+                    ? `Tracking ${pendingRunnerCount} active runner job(s)...`
+                    : 'Reconcile Run Complete'}
                 </span>
                 <span>
                   {reconcileSummary.done} / {reconcileSummary.total}
@@ -898,7 +1029,7 @@ export default function ReconcilePage() {
               className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
-              Stop Reconcile (after active job)
+              {isDispatching ? 'Stop Dispatching Remaining' : 'Stop Live Tracking'}
             </button>
           ) : (
             <button

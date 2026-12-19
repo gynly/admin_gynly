@@ -29,6 +29,35 @@ function ghHeaders(token) {
   }
 }
 
+async function fetchActiveStepName(repo, token, run) {
+  let stepName = run.status === 'queued' ? 'Queued on GitHub Runner...' : 'Running relay job...'
+  try {
+    const jobsRes = await fetch(
+      `https://api.github.com/repos/${repo}/actions/runs/${run.id}/jobs`,
+      {
+        headers: ghHeaders(token),
+        signal: AbortSignal.timeout(5000),
+        cache: 'no-store',
+      }
+    )
+    if (jobsRes.ok) {
+      const jobsJson = await jobsRes.json()
+      const job = jobsJson?.jobs?.[0]
+      const steps = Array.isArray(job?.steps) ? job.steps : []
+      const activeStep =
+        steps.find((s) => s.status === 'in_progress') ||
+        steps.find((s) => s.conclusion === 'failure') ||
+        [...steps].reverse().find((s) => s.status === 'completed')
+      if (activeStep?.name) {
+        stepName = activeStep.name
+      }
+    }
+  } catch {
+    // ignore step detail failure
+  }
+  return stepName
+}
+
 export async function POST(request) {
   try {
     const { token, repo, ref } = getGitHubConfig()
@@ -47,6 +76,132 @@ export async function POST(request) {
     }
 
     const body = await request.json()
+
+    // BATCH STATUS POLLING FOR BULK RECONCILE
+    if (body.action === 'batch_status') {
+      const jobs = Array.isArray(body.jobs) ? body.jobs : []
+      if (jobs.length === 0) {
+        return NextResponse.json({ results: {} })
+      }
+
+      const runsRes1 = await fetch(
+        `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=100&page=1`,
+        {
+          headers: ghHeaders(token),
+          signal: AbortSignal.timeout(8000),
+          cache: 'no-store',
+        }
+      )
+
+      if (!runsRes1.ok) {
+        const errText = await runsRes1.text().catch(() => '')
+        return NextResponse.json(
+          { error: `GitHub Runs API HTTP ${runsRes1.status}: ${errText.slice(0, 150)}` },
+          { status: runsRes1.status }
+        )
+      }
+
+      const runsJson1 = await runsRes1.json()
+      let runs = Array.isArray(runsJson1?.workflow_runs) ? runsJson1.workflow_runs : []
+
+      if (jobs.length > 40 && runs.length === 100) {
+        const runsRes2 = await fetch(
+          `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=100&page=2`,
+          {
+            headers: ghHeaders(token),
+            signal: AbortSignal.timeout(6000),
+            cache: 'no-store',
+          }
+        ).catch(() => null)
+        if (runsRes2?.ok) {
+          const runsJson2 = await runsRes2.json().catch(() => null)
+          if (Array.isArray(runsJson2?.workflow_runs)) {
+            runs = [...runs, ...runsJson2.workflow_runs]
+          }
+        }
+      }
+
+      const results = {}
+      const completedVideoIds = []
+      const inProgressItems = []
+
+      for (const item of jobs) {
+        const jobTag = String(item.jobTag || '').trim()
+        const videoId = String(item.videoId || '').trim()
+        if (!jobTag) continue
+
+        const run = runs.find((r) => String(r?.name || '').includes(jobTag))
+        if (!run) {
+          results[jobTag] = {
+            found: false,
+            status: 'queued',
+            conclusion: null,
+            stepName: 'Waiting for GitHub Runner to register job...',
+          }
+          continue
+        }
+
+        const entry = {
+          found: true,
+          runId: run.id,
+          htmlUrl: run.html_url,
+          status: run.status,
+          conclusion: run.conclusion,
+          stepName:
+            run.status === 'queued'
+              ? 'Queued on GitHub Runner...'
+              : run.status === 'completed'
+              ? run.conclusion === 'success'
+                ? 'Completed'
+                : `Failed (${run.conclusion || 'error'})`
+              : 'Running relay job...',
+          updatedVideoUrl: '',
+        }
+
+        results[jobTag] = entry
+
+        if (run.status === 'in_progress') {
+          inProgressItems.push({ entry, run })
+        } else if (run.status === 'completed' && videoId && videoId !== 'manual') {
+          const numId = Number(videoId)
+          if (!isNaN(numId) && numId > 0) {
+            completedVideoIds.push({ jobTag, videoId: numId })
+          }
+        }
+      }
+
+      // Fetch step detail only for currently running jobs (max 20)
+      if (inProgressItems.length > 0) {
+        await Promise.all(
+          inProgressItems.slice(0, 20).map(async ({ entry, run }) => {
+            entry.stepName = await fetchActiveStepName(repo, token, run)
+          })
+        )
+      }
+
+      // Fetch updated video_url for all completed jobs in a single Supabase query
+      if (completedVideoIds.length > 0) {
+        const uniqueIds = Array.from(new Set(completedVideoIds.map((x) => x.videoId)))
+        const { data: videoRows } = await supabase
+          .from('videos')
+          .select('id, video_url')
+          .in('id', uniqueIds)
+
+        const urlById = {}
+        for (const row of videoRows || []) {
+          urlById[row.id] = row.video_url || ''
+        }
+
+        for (const { jobTag, videoId } of completedVideoIds) {
+          if (results[jobTag] && urlById[videoId]) {
+            results[jobTag].updatedVideoUrl = urlById[videoId]
+          }
+        }
+      }
+
+      return NextResponse.json({ results })
+    }
+
     const {
       videoId,
       sourceUrls = '',
@@ -144,7 +299,7 @@ export async function GET(request) {
     }
 
     const runsRes = await fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=25`,
+      `https://api.github.com/repos/${repo}/actions/workflows/relay-upload.yml/runs?event=workflow_dispatch&per_page=100`,
       {
         headers: ghHeaders(token),
         cache: 'no-store',
@@ -172,31 +327,7 @@ export async function GET(request) {
       })
     }
 
-    let stepName = run.status === 'queued' ? 'Queued on GitHub Runner...' : 'Running relay job...'
-
-    try {
-      const jobsRes = await fetch(
-        `https://api.github.com/repos/${repo}/actions/runs/${run.id}/jobs`,
-        {
-          headers: ghHeaders(token),
-          cache: 'no-store',
-        }
-      )
-      if (jobsRes.ok) {
-        const jobsJson = await jobsRes.json()
-        const job = jobsJson?.jobs?.[0]
-        const steps = Array.isArray(job?.steps) ? job.steps : []
-        const activeStep =
-          steps.find((s) => s.status === 'in_progress') ||
-          steps.find((s) => s.conclusion === 'failure') ||
-          [...steps].reverse().find((s) => s.status === 'completed')
-        if (activeStep?.name) {
-          stepName = activeStep.name
-        }
-      }
-    } catch {
-      // ignore step detail failure
-    }
+    const stepName = await fetchActiveStepName(repo, token, run)
 
     let updatedVideoUrl = ''
     if (run.status === 'completed' && videoId && videoId !== 'manual') {
