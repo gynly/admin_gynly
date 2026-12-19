@@ -65,7 +65,7 @@ function unwrapItem(res, preferredCode = '') {
     }
     return raw
   }
-  return res
+  return null
 }
 
 function cleanFilecode(val) {
@@ -125,8 +125,11 @@ function extractReturnedFilecode(res, excludeNumericId = false) {
     if (!obj || typeof obj !== 'object') continue
     const rawVal =
       obj.final_file_code ||
+      obj.new_file_code ||
+      obj.result_file_code ||
       obj.filecode ||
       obj.file_code ||
+      obj.fileCode ||
       obj.code ||
       obj.video_code ||
       obj.protected_embed ||
@@ -447,7 +450,10 @@ function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRe
         const parsed = rawHostUrl.startsWith('http')
           ? new URL(rawHostUrl.trim())
           : new URL(rawHostUrl.trim(), cleanDomain)
-        const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        let pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        if (hostType === 'voe' && pureCode && pathname === `/${pureCode}`) {
+          pathname = `/e/${pureCode}`
+        }
         const candidateCode = cleanFilecode(pathname)
         if (
           pathname &&
@@ -464,7 +470,7 @@ function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRe
     }
 
     const realCode = cleanFilecode(
-      obj.final_file_code || obj.file_code || obj.filecode || obj.code || pureCode
+      obj.final_file_code || obj.new_file_code || obj.result_file_code || obj.file_code || obj.fileCode || obj.filecode || obj.code || pureCode
     )
     const slug = String(obj.slug || obj.file_slug || '').trim()
     if (slug && realCode && !isTransferCode(realCode)) {
@@ -484,63 +490,115 @@ function buildEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uploadRe
 
 async function resolveCustomHostState(baseUrl, key, hostType, rawCode) {
   const startCode = cleanFilecode(rawCode)
+  const transferOnly = isTransferCode(startCode)
 
-  const [infoRes, statusRes, encRes] = await Promise.all([
-    fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
-      cache: 'no-store',
-    })
-      .then((r) => r.json())
-      .catch(() => null),
-    fetch(
+  let infoItem = null
+  let statusItem = null
+  let encItem = null
+
+  if (transferOnly) {
+    // Only hit /urlupload/status for ru... transfer codes (avoid useless /file/info calls that cause 429)
+    const statusResp = await fetch(
       `${baseUrl}/urlupload/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`,
-      { cache: 'no-store' }
-    )
-      .then((r) => r.json())
-      .catch(() => null),
-    hostType !== 'dood' && !isTransferCode(startCode)
-      ? fetch(
-          `${baseUrl}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`,
-          { cache: 'no-store' }
-        )
-          .then((r) => r.json())
-          .catch(() => null)
-      : Promise.resolve(null),
-  ])
+      { signal: AbortSignal.timeout(5000), cache: 'no-store' }
+    ).catch(() => null)
 
-  let infoItem = unwrapItem(infoRes, startCode)
-  let statusItem = unwrapItem(statusRes, startCode)
-  const encItem = unwrapItem(encRes, startCode)
+    if (statusResp?.status === 429) {
+      return { resolvedCode: startCode, infoItem: null, statusItem: null, encItem: null, rateLimited: true }
+    }
 
-  if (isTransferCode(startCode) && !statusItem?.final_file_code && !infoItem?.file_code) {
-    const listRes = await fetch(`${baseUrl}/urlupload/list?key=${encodeURIComponent(key)}`, {
-      cache: 'no-store',
-    })
-      .then((r) => r.json())
-      .catch(() => null)
+    const statusRes = statusResp ? await statusResp.json().catch(() => null) : null
+    if (Number(statusRes?.status) === 429) {
+      return { resolvedCode: startCode, infoItem: null, statusItem: null, encItem: null, rateLimited: true }
+    }
 
-    const listRows = Array.isArray(listRes?.result)
-      ? listRes.result
-      : Array.isArray(listRes?.data)
-      ? listRes.data
-      : []
+    statusItem = unwrapItem(statusRes, startCode)
 
-    const matched = listRows.find(
-      (r) =>
-        cleanFilecode(r?.file_code || r?.filecode || r?.code) === startCode ||
-        cleanFilecode(r?.id) === startCode
-    )
-    if (matched) statusItem = matched
+    // Only call /urlupload/list if /urlupload/status did not already resolve the final filecode
+    const hasResolvedFromStatus = [
+      statusItem?.final_file_code,
+      statusItem?.new_file_code,
+      statusItem?.result_file_code,
+      statusItem?.file_code,
+      statusItem?.filecode,
+      statusItem?.code,
+      cleanFilecode(statusItem?.protected_embed || statusItem?.embed_url || statusItem?.link || statusItem?.url || ''),
+    ]
+      .map((c) => cleanFilecode(c))
+      .some((c) => c && !isTransferCode(c) && c.length >= 5)
+
+    if (!hasResolvedFromStatus) {
+      const listResp = await fetch(`${baseUrl}/urlupload/list?key=${encodeURIComponent(key)}`, {
+        signal: AbortSignal.timeout(5000),
+        cache: 'no-store',
+      }).catch(() => null)
+
+      if (listResp?.status === 429) {
+        return { resolvedCode: startCode, infoItem: null, statusItem, encItem: null, rateLimited: true }
+      }
+
+      const listRes = listResp ? await listResp.json().catch(() => null) : null
+      if (Number(listRes?.status) === 429) {
+        return { resolvedCode: startCode, infoItem: null, statusItem, encItem: null, rateLimited: true }
+      }
+
+      const listRows = Array.isArray(listRes?.result)
+        ? listRes.result
+        : Array.isArray(listRes?.data)
+        ? listRes.data
+        : []
+
+      const matched = listRows.find(
+        (r) =>
+          cleanFilecode(r?.file_code || r?.filecode || r?.code) === startCode ||
+          cleanFilecode(r?.id) === startCode
+      )
+      if (matched) statusItem = matched
+    }
+  } else {
+    const [infoResp, encResp] = await Promise.all([
+      fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
+        signal: AbortSignal.timeout(5000),
+        cache: 'no-store',
+      }).catch(() => null),
+      hostType !== 'dood'
+        ? fetch(`${baseUrl}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
+            signal: AbortSignal.timeout(5000),
+            cache: 'no-store',
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ])
+
+    if (infoResp?.status === 429 || encResp?.status === 429) {
+      return { resolvedCode: startCode, infoItem: null, statusItem: null, encItem: null, rateLimited: true }
+    }
+
+    const infoRes = infoResp ? await infoResp.json().catch(() => null) : null
+    const encRes = encResp ? await encResp.json().catch(() => null) : null
+    if (Number(infoRes?.status) === 429) {
+      return { resolvedCode: startCode, infoItem: null, statusItem: null, encItem: null, rateLimited: true }
+    }
+
+    infoItem = unwrapItem(infoRes, startCode)
+    encItem = unwrapItem(encRes, startCode)
   }
 
   let resolvedCode = startCode
   const candidateCodes = [
     statusItem?.final_file_code,
+    statusItem?.new_file_code,
+    statusItem?.result_file_code,
     infoItem?.final_file_code,
     infoItem?.file_code,
+    infoItem?.fileCode,
     infoItem?.filecode,
     infoItem?.code,
     cleanFilecode(infoItem?.protected_embed || infoItem?.embed_url || ''),
     statusItem?.file_code,
+    statusItem?.fileCode,
+    statusItem?.filecode,
+    statusItem?.code,
+    cleanFilecode(statusItem?.protected_embed || statusItem?.embed_url || statusItem?.link || statusItem?.url || ''),
   ]
     .map((c) => cleanFilecode(c))
     .filter(Boolean)
@@ -553,13 +611,13 @@ async function resolveCustomHostState(baseUrl, key, hostType, rawCode) {
   if (resolvedCode && resolvedCode !== startCode && !isTransferCode(resolvedCode)) {
     const freshInfo = await fetch(
       `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}`,
-      { cache: 'no-store' }
+      { signal: AbortSignal.timeout(5000), cache: 'no-store' }
     )
       .then((r) => r.json())
       .catch(() => null)
 
     const freshItem = unwrapItem(freshInfo, resolvedCode)
-    if (freshItem && (freshItem.file_code || freshItem.title || freshItem.protected_embed || freshItem.length)) {
+    if (freshItem && (freshItem.file_code || freshItem.fileCode || freshItem.title || freshItem.protected_embed || freshItem.length)) {
       infoItem = freshItem
     }
   }
@@ -569,6 +627,7 @@ async function resolveCustomHostState(baseUrl, key, hostType, rawCode) {
     infoItem,
     statusItem,
     encItem,
+    rateLimited: false,
   }
 }
 
@@ -581,6 +640,7 @@ export async function GET(request) {
     const title = searchParams.get('title') || ''
     const fldId = searchParams.get('fldId') || '0'
     const needsRename = searchParams.get('needsRename') === '1'
+    const hasCustomRenameTarget = Boolean(title && title !== 'Remote Video')
 
     if (!apiId || !rawCode) {
       return NextResponse.json({ error: 'Missing apiId or filecode' }, { status: 400 })
@@ -624,8 +684,8 @@ export async function GET(request) {
         String(statusText).toLowerCase() === 'ready' ||
         (hasSize && (statusRes?.result?.encodings === null || statusRes?.data?.encodings === null))
 
-      let renamed = false
-      if (needsRename && title && title !== 'Remote Video' && (hasSize || ready)) {
+      let renamed = !hasCustomRenameTarget
+      if (needsRename && hasCustomRenameTarget && (hasSize || ready)) {
         const renRes = await fetch(
           `${baseUrl}/video/rename?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}&title=${encodeURIComponent(title)}`,
           { cache: 'no-store' }
@@ -737,8 +797,8 @@ export async function GET(request) {
         remStatus === 'finished' ||
         remStatus === 'completed'
 
-      let renamed = false
-      if (needsRename && title && title !== 'Remote Video' && (fileExists || ready)) {
+      let renamed = !hasCustomRenameTarget
+      if (needsRename && hasCustomRenameTarget && (fileExists || ready)) {
         const editRes = await fetch(
           `${baseUrl}/file/edit?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}&file_title=${encodeURIComponent(title)}&title=${encodeURIComponent(title)}`,
           { cache: 'no-store' }
@@ -830,11 +890,11 @@ export async function GET(request) {
         ? rawRes[0]
         : rawRes?.[resolvedFilecode] || rawRes
 
-      const hasInfo = Boolean(infoItem && (infoItem.file_code || infoItem.title || Number(infoItem.length || 0) > 0))
+      const hasInfo = Boolean(infoItem && (infoItem.file_code || infoItem.fileCode || infoItem.title || Number(infoItem.length || 0) > 0))
       const ready = Boolean(hasInfo && (Number(infoItem?.length || 0) > 0 || queueStatus === 'ready'))
 
-      let renamed = false
-      if (needsRename && title && title !== 'Remote Video' && hasInfo) {
+      let renamed = !hasCustomRenameTarget
+      if (needsRename && hasCustomRenameTarget && hasInfo) {
         const renRes = await fetch(
           `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedFilecode)}&title=${encodeURIComponent(title)}`,
           { cache: 'no-store' }
@@ -863,12 +923,23 @@ export async function GET(request) {
     }
 
     // DoodStream, LuluStream, FileHost & Custom XFS Hosts
-    const { resolvedCode, infoItem, statusItem, encItem } = await resolveCustomHostState(
+    const { resolvedCode, infoItem, statusItem, encItem, rateLimited } = await resolveCustomHostState(
       baseUrl,
       key,
       hostType,
       rawCode
     )
+
+    if (rateLimited) {
+      return NextResponse.json({
+        success: true,
+        filecode: resolvedCode,
+        rateLimited: true,
+        status: 'rate-limited (backing off)',
+        ready: false,
+        renamed: false,
+      })
+    }
 
     const stillTransferring = isTransferCode(resolvedCode)
     const transferStatusStr = String(statusItem?.status || encItem?.status || '').toLowerCase()
@@ -891,8 +962,8 @@ export async function GET(request) {
         progress >= 100 ||
         ['completed', 'finished', 'ready', 'done'].includes(transferStatusStr))
 
-    let renamed = false
-    if (needsRename && title && title !== 'Remote Video' && !stillTransferring && (ready || infoItem?.file_code)) {
+    let renamed = !hasCustomRenameTarget
+    if (needsRename && hasCustomRenameTarget && !stillTransferring && (ready || infoItem?.file_code || infoItem?.fileCode)) {
       const renRes = await fetch(
         `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}&title=${encodeURIComponent(title)}`,
         { cache: 'no-store' }
@@ -918,6 +989,7 @@ export async function GET(request) {
       status: statusText,
       ready,
       failed,
+      rateLimited: false,
       error: failed ? statusItem?.error || statusItem?.msg || 'Remote upload failed on host' : undefined,
       renamed,
       thumbnail: infoItem?.single_img || infoItem?.splash_img || infoItem?.thumbnail || '',
@@ -1027,7 +1099,6 @@ export async function POST(request) {
         embedUrl = buildEmbedUrl(embedDomain, hostType, filecode, null, uploadRes, baseUrl)
       }
     } else {
-      // Custom hosts (e.g. filehost.net, lulu, etc.)
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(targetMediaUrl)}${
         fldId && fldId !== '0' ? `&fld_id=${encodeURIComponent(fldId)}` : ''
       }${finalTitle && finalTitle !== 'Remote Video' ? `&new_title=${encodeURIComponent(finalTitle)}` : ''}`
@@ -1036,7 +1107,6 @@ export async function POST(request) {
 
       if (filecode) {
         if (isTransferCode(filecode)) {
-          // Check immediately in case the transfer already exists ("duplicate") or finished instantly
           const check = await resolveCustomHostState(baseUrl, key, hostType, filecode).catch(() => null)
           if (check?.resolvedCode && !isTransferCode(check.resolvedCode)) {
             filecode = check.resolvedCode

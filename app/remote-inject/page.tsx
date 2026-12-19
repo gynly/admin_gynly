@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import TopBar from '@/app/components/TopBar'
 import Sidebar from '@/app/components/Sidebar'
 import {
@@ -76,6 +76,21 @@ function isTransferCode(code?: string): boolean {
   return Boolean(code && /^ru[a-z0-9_-]+$/i.test(code.trim()))
 }
 
+function needsPolling(j: InjectJob): boolean {
+  if (!j.filecode) return false
+  if (j.status === 'processing') return true
+  if (j.status === 'ready' && isTransferCode(j.filecode)) return true
+  if (
+    j.status === 'ready' &&
+    !j.renamed &&
+    Boolean(j.title) &&
+    j.title !== 'Remote Video'
+  ) {
+    return true
+  }
+  return false
+}
+
 function parseExtraTagsList(raw: string): string[] {
   return raw
     .split(',')
@@ -148,6 +163,9 @@ export default function RemoteInjectPage() {
   const [jobs, setJobs] = useState<InjectJob[]>([])
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
+  const jobsRef = useRef<InjectJob[]>([])
+  jobsRef.current = jobs
+
   useEffect(() => {
     Promise.all([
       fetch('/api/host-apis').then((r) => r.json()).catch(() => []),
@@ -170,7 +188,6 @@ export default function RemoteInjectPage() {
       })
       .catch(() => {})
 
-    // Load available models & tags in background
     Promise.all([
       fetch('/api/models').then((r) => r.json()).catch(() => []),
       fetch('/api/videos').then((r) => r.json()).catch(() => []),
@@ -291,63 +308,97 @@ export default function RemoteInjectPage() {
     setCreatingFolder(false)
   }
 
-  useEffect(() => {
-    const activeJobs = jobs.filter(
-      (j) =>
-        j.filecode &&
-        (j.status === 'processing' ||
-          isTransferCode(j.filecode) ||
-          (j.status === 'ready' && !j.renamed))
-    )
-    if (activeJobs.length === 0) return
-
-    const timer = setInterval(async () => {
-      for (const job of activeJobs) {
-        try {
-          const params = new URLSearchParams({
-            apiId: String(job.apiId),
-            filecode: job.filecode || '',
-            title: job.title || '',
-            fldId: job.fldId || '0',
-            needsRename: job.renamed ? '0' : '1',
-          })
-          const res = await fetch(`/api/remote-inject?${params.toString()}`)
-          if (res.ok) {
-            const data = await res.json()
-            setJobs((prev) =>
-              prev.map((item) => {
-                if (item.jobId !== job.jobId) return item
-                if (data.failed) {
-                  return {
-                    ...item,
-                    status: 'error',
-                    error: data.error || 'Remote upload failed on host',
-                  }
-                }
-                const nextCode = data.filecode || item.filecode
-                const nextEmbed = data.embedUrl || (isTransferCode(nextCode) ? '' : item.embedUrl)
-                return {
-                  ...item,
-                  filecode: nextCode,
-                  progress: data.progress ?? item.progress,
-                  hostStatusText: data.status || item.hostStatusText,
-                  renamed: item.renamed || Boolean(data.renamed),
-                  thumbnail: data.thumbnail || item.thumbnail,
-                  duration: data.duration || item.duration,
-                  embedUrl: nextEmbed,
-                  status: data.ready && !isTransferCode(nextCode) ? 'ready' : 'processing',
-                }
-              })
-            )
-          }
-        } catch {
-          // keep polling
+  const pollSingleJob = async (job: InjectJob): Promise<boolean> => {
+    let hitRateLimit = false
+    try {
+      const params = new URLSearchParams({
+        apiId: String(job.apiId),
+        filecode: job.filecode || '',
+        title: job.title || '',
+        fldId: job.fldId || '0',
+        needsRename: job.renamed ? '0' : '1',
+      })
+      const res = await fetch(`/api/remote-inject?${params.toString()}`)
+      if (res.status === 429) {
+        hitRateLimit = true
+      } else if (res.ok) {
+        const data = await res.json()
+        if (data.rateLimited) {
+          hitRateLimit = true
         }
+        setJobs((prev) =>
+          prev.map((item) => {
+            if (item.jobId !== job.jobId) return item
+            if (data.rateLimited) {
+              return {
+                ...item,
+                hostStatusText: 'Rate-limited (429), retrying in 18s...',
+              }
+            }
+            if (data.failed) {
+              return {
+                ...item,
+                status: 'error',
+                error: data.error || 'Remote upload failed on host',
+              }
+            }
+            const nextCode = data.filecode || item.filecode
+            const nextEmbed = data.embedUrl || (isTransferCode(nextCode) ? '' : item.embedUrl)
+            return {
+              ...item,
+              filecode: nextCode,
+              progress: data.progress ?? item.progress,
+              hostStatusText: data.status || item.hostStatusText,
+              renamed: item.renamed || Boolean(data.renamed),
+              thumbnail: data.thumbnail || item.thumbnail,
+              duration: data.duration || item.duration,
+              embedUrl: nextEmbed,
+              status: data.ready && !isTransferCode(nextCode) ? 'ready' : 'processing',
+            }
+          })
+        )
       }
-    }, 4000)
+    } catch {
+      // keep polling
+    }
+    return hitRateLimit
+  }
 
-    return () => clearInterval(timer)
-  }, [jobs])
+  const hasPollingJobs = jobs.some(needsPolling)
+
+  useEffect(() => {
+    if (!hasPollingJobs) return
+
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const runPollCycle = async (delayMs: number) => {
+      timer = setTimeout(async () => {
+        if (cancelled) return
+        const activeJobs = jobsRef.current.filter(needsPolling)
+        if (activeJobs.length === 0) return
+
+        let anyRateLimited = false
+        for (const job of activeJobs) {
+          if (cancelled) return
+          const limited = await pollSingleJob(job)
+          if (limited) anyRateLimited = true
+          await new Promise((r) => setTimeout(r, 250))
+        }
+
+        if (!cancelled) {
+          runPollCycle(anyRateLimited ? 18000 : 8000)
+        }
+      }, delayMs)
+    }
+
+    runPollCycle(6000)
+
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [hasPollingJobs])
 
   const runSingleHostInject = async (
     groupId: string,
@@ -1085,29 +1136,43 @@ export default function RemoteInjectPage() {
                         )}
 
                         {hasAnySuccess && (
-                          <button
-                            type="button"
-                            disabled={group.published || group.publishing || stillResolvingTransfers}
-                            onClick={() => handlePublishGroup(group)}
-                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
-                              group.published
-                                ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
-                                : 'bg-[#182238] dark:bg-[#EE6C4D] text-white hover:opacity-90'
-                            }`}
-                          >
-                            {group.publishing ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : group.published ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Plus className="w-3 h-3" />
+                          <>
+                            <button
+                              type="button"
+                              disabled={group.published || group.publishing || stillResolvingTransfers}
+                              onClick={() => handlePublishGroup(group)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                                group.published
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                                  : 'bg-[#182238] dark:bg-[#EE6C4D] text-white hover:opacity-90'
+                              }`}
+                            >
+                              {group.publishing ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : group.published ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Plus className="w-3 h-3" />
+                              )}
+                              {group.published
+                                ? 'Published (1 Entry)'
+                                : stillResolvingTransfers
+                                ? 'Resolving Links...'
+                                : 'Publish Combined'}
+                            </button>
+
+                            {!group.published && stillResolvingTransfers && (
+                              <button
+                                type="button"
+                                disabled={group.publishing}
+                                onClick={() => handlePublishGroup(group)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-[11px] font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                                title="Publish ready hosts now without waiting for pending transfer"
+                              >
+                                Publish Ready
+                              </button>
                             )}
-                            {group.published
-                              ? 'Published (1 Entry)'
-                              : stillResolvingTransfers
-                              ? 'Resolving Links...'
-                              : 'Publish Combined'}
-                          </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -1162,35 +1227,48 @@ export default function RemoteInjectPage() {
                               )}
                             </div>
 
-                            {job.embedUrl && (
-                              <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
+                              {job.status === 'processing' && job.filecode && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(job.embedUrl || '')
-                                    setCopiedKey(job.jobId)
-                                    setTimeout(() => setCopiedKey(null), 1500)
-                                  }}
+                                  onClick={() => pollSingleJob(job)}
                                   className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
-                                  title="Copy Embed URL"
+                                  title="Force Check Status Now"
                                 >
-                                  {copiedKey === job.jobId ? (
-                                    <Check className="w-3 h-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="w-3 h-3" />
-                                  )}
+                                  <RefreshCw className="w-3 h-3" />
                                 </button>
-                                <a
-                                  href={job.embedUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200"
-                                  title="Open Embed"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              </div>
-                            )}
+                              )}
+
+                              {job.embedUrl && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(job.embedUrl || '')
+                                      setCopiedKey(job.jobId)
+                                      setTimeout(() => setCopiedKey(null), 1500)
+                                    }}
+                                    className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                                    title="Copy Embed URL"
+                                  >
+                                    {copiedKey === job.jobId ? (
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                  <a
+                                    href={job.embedUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200"
+                                    title="Open Embed"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                </>
+                              )}
+                            </div>
                           </div>
 
                           {job.status === 'processing' && (
