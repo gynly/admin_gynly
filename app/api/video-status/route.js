@@ -159,6 +159,7 @@ function extractReturnedFilecode(res, excludeNumericId = false) {
       obj.final_file_code ||
       obj.filecode ||
       obj.file_code ||
+      obj.fileCode ||
       obj.code ||
       obj.video_code ||
       obj.protected_embed ||
@@ -223,7 +224,7 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
     }
 
     const realCode = cleanFilecode(
-      obj.final_file_code || obj.file_code || obj.filecode || obj.code || pureCode
+      obj.final_file_code || obj.file_code || obj.fileCode || obj.filecode || obj.code || pureCode
     )
     const slug = String(obj.slug || obj.file_slug || '').trim()
     if (slug && realCode && !isTransferCode(realCode)) {
@@ -374,12 +375,12 @@ function evaluateApiInfoPayload(hostType, res, code) {
       info =
         rawRes.find(
           (x) =>
-            String(x?.file_code || x?.filecode || x?.code || '').toLowerCase() ===
+            String(x?.file_code || x?.fileCode || x?.filecode || x?.code || '').toLowerCase() ===
             String(code || '').toLowerCase()
         ) || rawRes[0]
     } else if (rawRes && typeof rawRes === 'object') {
       info = rawRes[code] && typeof rawRes[code] === 'object' ? rawRes[code] : rawRes
-    } else if (res.file_code || res.filecode || res.code || res.title || res.file_title) {
+    } else if (res.file_code || res.fileCode || res.filecode || res.code || res.title || res.file_title) {
       info = res
     }
   }
@@ -413,6 +414,7 @@ function evaluateApiInfoPayload(hostType, res, code) {
   const hasCodeOrTitle = Boolean(
     info.filecode ||
       info.file_code ||
+      info.fileCode ||
       info.code ||
       info.file_title ||
       info.video_title ||
@@ -588,7 +590,82 @@ async function checkEmbedPageStatus(url, hostType, candidates) {
   return embedCheck
 }
 
-async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache = false) {
+async function batchQueryVoeCodes(codes, voeApis) {
+  const verdictByCode = {}
+  const uniqueCodes = Array.from(new Set(codes.map((c) => c.trim()).filter(Boolean)))
+  if (uniqueCodes.length === 0 || !Array.isArray(voeApis) || voeApis.length === 0) {
+    return verdictByCode
+  }
+
+  for (const apiRow of voeApis) {
+    if (!apiRow?.api_key) continue
+    const base = (apiRow.base_url || 'https://voe.sx/api').replace(/\/+$/, '')
+    const remaining = uniqueCodes.filter((c) => verdictByCode[c.toLowerCase()]?.active !== true)
+    if (remaining.length === 0) break
+
+    try {
+      const resp = await fetch(
+        `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(remaining.join(','))}`,
+        {
+          headers: { 'User-Agent': CHROME_UA },
+          signal: AbortSignal.timeout(8000),
+          cache: 'no-store',
+        }
+      )
+      const json = await resp.json().catch(() => null)
+      if (!json) continue
+
+      const rawRes = json.result ?? json.data
+      const items = Array.isArray(rawRes)
+        ? rawRes
+        : rawRes && typeof rawRes === 'object'
+        ? Object.entries(rawRes).map(([k, v]) =>
+            v && typeof v === 'object' ? { fileCode: k, ...v } : { fileCode: k }
+          )
+        : []
+
+      for (const item of items) {
+        const itemCode = String(
+          item?.fileCode || item?.file_code || item?.filecode || item?.code || ''
+        ).trim()
+        if (!itemCode) continue
+        const keyLower = itemCode.toLowerCase()
+        const evalRes = evaluateApiInfoPayload(
+          'voe',
+          { status: json.status ?? 200, success: json.success, result: [item] },
+          itemCode
+        )
+
+        if (evalRes.state === 'active') {
+          verdictByCode[keyLower] = {
+            active: true,
+            statusText: 'Active',
+            filecode: itemCode,
+          }
+        } else if (evalRes.state === 'dead' && !verdictByCode[keyLower]) {
+          verdictByCode[keyLower] = {
+            active: false,
+            statusText: evalRes.reason || 'Inactive',
+            filecode: itemCode,
+          }
+        }
+      }
+    } catch {
+      // try next VOE API key if any
+    }
+  }
+
+  return verdictByCode
+}
+
+async function checkSingleServerStatus(
+  url,
+  knownHostnames,
+  apisByType,
+  useCache = false,
+  options = {}
+) {
+  const { skipEmbedVerifyOnActive = false, precheckedVoeMap = null } = options
   const hostType = detectHostType(url, knownHostnames)
   const candidates = extractFileCodeCandidates(url)
   const primaryCode = candidates[0] || ''
@@ -609,6 +686,24 @@ async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache
     const cached = statusCache.get(cacheKey)
     if (cached && Date.now() - cached.ts < STATUS_CACHE_TTL_MS) {
       return { ...cached.data, url }
+    }
+  }
+
+  // Use mass VOE batch result if already fetched in batch_check
+  if (hostType === 'voe' && precheckedVoeMap) {
+    for (const c of candidates) {
+      const hit = precheckedVoeMap[c.toLowerCase()]
+      if (hit && hit.active === true) {
+        const resObj = {
+          url,
+          hostType,
+          filecode: hit.filecode || c,
+          active: true,
+          statusText: 'Active',
+        }
+        statusCache.set(cacheKey, { data: resObj, ts: Date.now() })
+        return resObj
+      }
     }
   }
 
@@ -665,13 +760,29 @@ async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache
   const resolvedCode = apiVerdict?.code || primaryCode
 
   if (apiVerdict?.state === 'active') {
-    const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
-    if (embedCheck.state === 'dead') {
-      finalActive = false
-      finalStatusText = embedCheck.reason || 'Deleted'
+    if (skipEmbedVerifyOnActive) {
+      if (hostType === 'vidara') {
+        const streamCheck = await checkVidaraStreamEndpoint(url, resolvedCode)
+        if (streamCheck.state === 'dead') {
+          finalActive = false
+          finalStatusText = streamCheck.reason || 'Deleted'
+        } else {
+          finalActive = true
+          finalStatusText = 'Active'
+        }
+      } else {
+        finalActive = true
+        finalStatusText = 'Active'
+      }
     } else {
-      finalActive = true
-      finalStatusText = 'Active'
+      const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
+      if (embedCheck.state === 'dead') {
+        finalActive = false
+        finalStatusText = embedCheck.reason || 'Deleted'
+      } else {
+        finalActive = true
+        finalStatusText = 'Active'
+      }
     }
   } else {
     const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
@@ -1357,6 +1468,29 @@ export async function POST(request) {
         }
       }
 
+      // Mass-query VOE codes in 1 request per API key to prevent VOE rate-limiting
+      const uncachedVoeCodes = []
+      for (const item of items) {
+        const urls = String(item.video_url || '')
+          .split(',')
+          .map((u) => u.trim())
+          .filter(Boolean)
+        for (const u of urls) {
+          if (detectHostType(u, knownHostnames) === 'voe') {
+            const cands = extractFileCodeCandidates(u)
+            const primary = cands[0]
+            if (primary) {
+              const cached = !force ? statusCache.get(`v2:voe:${primary}`) : null
+              if (!cached || Date.now() - cached.ts >= STATUS_CACHE_TTL_MS) {
+                uncachedVoeCodes.push(primary)
+              }
+            }
+          }
+        }
+      }
+
+      const precheckedVoeMap = await batchQueryVoeCodes(uncachedVoeCodes, apisByType.voe || [])
+
       const results = {}
       await Promise.all(
         items.map(async (item) => {
@@ -1366,7 +1500,12 @@ export async function POST(request) {
             .filter(Boolean)
 
           const servers = await Promise.all(
-            urls.map((u) => checkSingleServerStatus(u, knownHostnames, apisByType, !force))
+            urls.map((u) =>
+              checkSingleServerStatus(u, knownHostnames, apisByType, !force, {
+                skipEmbedVerifyOnActive: true,
+                precheckedVoeMap,
+              })
+            )
           )
           results[item.id] = servers
         })
@@ -1480,7 +1619,6 @@ export async function POST(request) {
         )
       }
 
-      // For VOE and Vidara, download the file via GitHub Runner first then upload directly
       if (cleanTarget === 'voe' || cleanTarget === 'vidara') {
         return NextResponse.json(
           {

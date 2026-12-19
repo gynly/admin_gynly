@@ -188,12 +188,18 @@ export default function ReconcilePage() {
   const isDispatchingRef = useRef(false)
   const pollingBusyRef = useRef(false)
 
-  const runFullScan = async (videoList: VideoItem[], force = false) => {
+  const runFullScan = async (
+    videoList: VideoItem[],
+    force = false,
+    hostsList: string[] = activeHosts
+  ) => {
     if (videoList.length === 0) return
     setScanning(true)
     setScanProgress({ done: 0, total: videoList.length })
 
-    const CHUNK_SIZE = 10
+    const localResults: Record<number, ServerStatusItem[]> = {}
+    const CHUNK_SIZE = 5
+
     for (let i = 0; i < videoList.length; i += CHUNK_SIZE) {
       const chunk = videoList.slice(i, i + CHUNK_SIZE).map((v) => ({
         id: v.id,
@@ -208,6 +214,7 @@ export default function ReconcilePage() {
         if (res.ok) {
           const data = await res.json()
           if (data?.results) {
+            Object.assign(localResults, data.results)
             setStatusMap((prev) => ({ ...prev, ...data.results }))
           }
         }
@@ -215,7 +222,49 @@ export default function ReconcilePage() {
         // continue
       }
       setScanProgress({ done: Math.min(i + CHUNK_SIZE, videoList.length), total: videoList.length })
+      if (i + CHUNK_SIZE < videoList.length) {
+        await new Promise((r) => setTimeout(r, 200))
+      }
     }
+
+    // Retry any transient Unreachable servers once with smaller chunk size
+    const activeHostSet = new Set(hostsList.map((h) => h.toLowerCase()))
+    const retryVideos = videoList.filter((v) => {
+      const srvs = localResults[v.id]
+      if (!srvs) return true
+      return srvs.some(
+        (s) =>
+          s.active === null &&
+          s.statusText === 'Unreachable' &&
+          activeHostSet.has(s.hostType.toLowerCase())
+      )
+    })
+
+    if (retryVideos.length > 0) {
+      for (let i = 0; i < retryVideos.length; i += 2) {
+        const chunk = retryVideos.slice(i, i + 2).map((v) => ({
+          id: v.id,
+          video_url: v.video_url,
+        }))
+        try {
+          const res = await fetch('/api/video-status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'batch_check', items: chunk, force: true }),
+          })
+          if (res.ok) {
+            const data = await res.json()
+            if (data?.results) {
+              setStatusMap((prev) => ({ ...prev, ...data.results }))
+            }
+          }
+        } catch {
+          // continue
+        }
+        await new Promise((r) => setTimeout(r, 350))
+      }
+    }
+
     setScanning(false)
   }
 
@@ -236,10 +285,11 @@ export default function ReconcilePage() {
         }
       }
 
+      let hosts: string[] = []
       if (apiRes.ok) {
         const aData = await apiRes.json()
         if (Array.isArray(aData)) {
-          const hosts = Array.from(
+          hosts = Array.from(
             new Set(
               (aData as HostApiItem[])
                 .filter(
@@ -261,7 +311,7 @@ export default function ReconcilePage() {
 
       setLoading(false)
       if (loadedVideos.length > 0) {
-        runFullScan(loadedVideos, forceRescan)
+        runFullScan(loadedVideos, forceRescan, hosts)
       }
     } catch {
       setLoading(false)
@@ -289,11 +339,17 @@ export default function ReconcilePage() {
       const isLiveOnHost = servers.some(
         (s) => s.hostType.toLowerCase() === hostType && s.active === true
       )
+      const isUnreachableOnHost = servers.some(
+        (s) =>
+          s.hostType.toLowerCase() === hostType &&
+          s.active === null &&
+          s.statusText === 'Unreachable'
+      )
       const hasAnyLiveSource = servers.some((s) => s.active === true)
 
       if (isLiveOnHost) {
         liveCount++
-      } else if (hasAnyLiveSource) {
+      } else if (!isUnreachableOnHost && hasAnyLiveSource) {
         missingRecoverableCount++
       }
     }
@@ -306,6 +362,7 @@ export default function ReconcilePage() {
   })
 
   let unrecoverableCount = 0
+  let unverifiedCount = 0
   const reconcileQueue: {
     video: VideoItem
     activeUrls: string[]
@@ -319,12 +376,26 @@ export default function ReconcilePage() {
 
     const activeSrvs = servers.filter((s) => s.active === true)
     if (activeSrvs.length === 0) {
-      if (servers.length > 0) unrecoverableCount++
+      if (servers.length > 0 && servers.every((s) => s.active === false)) {
+        unrecoverableCount++
+      }
       continue
     }
 
     const liveSet = new Set(activeSrvs.map((s) => s.hostType.toLowerCase()))
-    const missingTargets = selectedTargetHosts.filter((t) => !liveSet.has(t))
+    const unverifiedSet = new Set(
+      servers
+        .filter((s) => s.active === null && s.statusText === 'Unreachable')
+        .map((s) => s.hostType.toLowerCase())
+    )
+
+    if (selectedTargetHosts.some((t) => unverifiedSet.has(t))) {
+      unverifiedCount++
+    }
+
+    const missingTargets = selectedTargetHosts.filter(
+      (t) => !liveSet.has(t) && !unverifiedSet.has(t)
+    )
 
     if (missingTargets.length > 0) {
       reconcileQueue.push({
@@ -501,7 +572,6 @@ export default function ReconcilePage() {
     const syncedViaRemote: string[] = []
     const remainingRunnerTargets: string[] = []
 
-    // STEP 1: Try Fast Remote Upload (/upload/url) first for eligible hosts
     for (const targetHost of task.targetHosts) {
       if (stopRequestedRef.current) {
         remainingRunnerTargets.push(targetHost)
@@ -634,7 +704,6 @@ export default function ReconcilePage() {
       return
     }
 
-    // If user chose 2x or 5x throttled mode, wait until an active slot opens
     if (dispatchMode !== 'bulk') {
       while (
         !stopRequestedRef.current &&
@@ -648,7 +717,6 @@ export default function ReconcilePage() {
       }
     }
 
-    // STEP 2: Fire-and-Track Dispatch to GitHub Runner (NO waiting for runner completion!)
     setJobStates((prev) => ({
       ...prev,
       [vidId]: {
@@ -793,7 +861,7 @@ export default function ReconcilePage() {
           <button
             type="button"
             disabled={loading || scanning || isReconciling}
-            onClick={() => runFullScan(videos, true)}
+            onClick={() => runFullScan(videos, true, activeHosts)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin text-[#EE6C4D]' : ''}`} />
@@ -907,6 +975,14 @@ export default function ReconcilePage() {
               </strong>{' '}
               ({totalPendingUploads} host uploads)
             </span>
+            {unverifiedCount > 0 && (
+              <>
+                <span>•</span>
+                <span className="text-amber-600 dark:text-amber-400">
+                  {unverifiedCount} unverified (Re-scan)
+                </span>
+              </>
+            )}
             {unrecoverableCount > 0 && (
               <>
                 <span>•</span>
