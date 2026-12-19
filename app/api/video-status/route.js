@@ -54,7 +54,8 @@ function deriveFallbackDomain(hostType, baseUrl = '') {
 }
 
 function isTransferCode(code) {
-  return /^ru[a-z0-9_-]+$/i.test(String(code || '').trim())
+  const s = String(code || '').trim()
+  return /^ru[a-z0-9_-]+$/i.test(s) || s.startsWith('voequeue:')
 }
 
 function isDecoyOrAdUrl(u) {
@@ -202,7 +203,10 @@ function buildFullEmbedUrl(embedDomain, hostType, filecode, infoObj = null, uplo
         const parsed = rawHostUrl.startsWith('http')
           ? new URL(rawHostUrl.trim())
           : new URL(rawHostUrl.trim(), cleanDomain)
-        const pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        let pathname = parsed.pathname.replace(/^\/(?:d|v|f)\//i, '/e/')
+        if (hostType === 'voe' && pureCode && pathname === `/${pureCode}`) {
+          pathname = `/e/${pureCode}`
+        }
         const candidateCode = cleanFilecode(pathname)
         if (
           pathname &&
@@ -608,7 +612,7 @@ async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache
     }
   }
 
-  let apiVerdict = null // { state: 'active' | 'dead' | 'inconclusive', code, reason }
+  let apiVerdict = null
 
   if (hostApis.length > 0) {
     for (const apiRow of hostApis) {
@@ -661,7 +665,6 @@ async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache
   const resolvedCode = apiVerdict?.code || primaryCode
 
   if (apiVerdict?.state === 'active') {
-    // Double-verify Vidara & embed player to catch False Live (DMCA / deleted embed)
     const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
     if (embedCheck.state === 'dead') {
       finalActive = false
@@ -671,7 +674,6 @@ async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache
       finalStatusText = 'Active'
     }
   } else {
-    // API said dead, had no active API, or was inconclusive -> verify directly on embed/stream
     const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
     if (embedCheck.state === 'active') {
       finalActive = true
@@ -1068,6 +1070,99 @@ async function pollUploadStatus(hostType, filecode, title, apiRow, activeEmbedDo
   }
 
   if (hostType === 'voe') {
+    if (filecode.startsWith('voequeue:')) {
+      const [, queueId, fallbackCode] = filecode.split(':')
+      const listRes = await fetch(
+        `${base}/upload/url/list?key=${encodeURIComponent(key)}&id=${encodeURIComponent(queueId)}`,
+        { signal: AbortSignal.timeout(5000), cache: 'no-store' }
+      )
+        .then((r) => r.json())
+        .catch(() => null)
+
+      const rows =
+        listRes?.list?.data ||
+        listRes?.result?.data ||
+        (Array.isArray(listRes?.result) ? listRes.result : []) ||
+        (Array.isArray(listRes?.list) ? listRes.list : []) ||
+        []
+
+      const item = rows.find((r) => String(r?.id) === String(queueId)) || rows[0]
+      if (!item) {
+        return {
+          success: true,
+          filecode,
+          embedUrl: '',
+          progress: 5,
+          status: 'queued',
+          ready: false,
+        }
+      }
+
+      const stNum = Number(item.status || 0)
+      if (stNum === 4) {
+        return {
+          success: true,
+          filecode: '',
+          embedUrl: '',
+          progress: 0,
+          status: 'failed',
+          ready: false,
+          failed: true,
+          error: item.status_note || 'VOE remote upload failed',
+        }
+      }
+
+      if (stNum !== 3) {
+        return {
+          success: true,
+          filecode,
+          embedUrl: '',
+          progress: Number(item.percent || (stNum === 2 ? 35 : 10)),
+          status: stNum === 2 ? 'downloading' : item.status_note || 'queued',
+          ready: false,
+        }
+      }
+
+      const resolvedCode = cleanFilecode(item.file_code || fallbackCode || '')
+      if (!resolvedCode) {
+        return {
+          success: true,
+          filecode: '',
+          embedUrl: '',
+          progress: 0,
+          status: 'failed',
+          ready: false,
+          failed: true,
+          error: 'VOE completed without file_code',
+        }
+      }
+
+      if (title) {
+        await fetch(
+          `${base}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}&title=${encodeURIComponent(title)}`,
+          { cache: 'no-store' }
+        ).catch(() => {})
+      }
+
+      const infoRes = await fetch(
+        `${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}`,
+        { signal: AbortSignal.timeout(5000), cache: 'no-store' }
+      )
+        .then((r) => r.json())
+        .catch(() => null)
+      const rawRes = infoRes?.result
+      const infoItem = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[resolvedCode] || rawRes
+
+      return {
+        success: true,
+        filecode: resolvedCode,
+        embedUrl: buildFullEmbedUrl(activeEmbedDomain, hostType, resolvedCode, infoItem, null, base),
+        progress: 100,
+        status: 'ready',
+        ready: true,
+      }
+    }
+
     const infoRes = await fetch(
       `${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
       { signal: AbortSignal.timeout(5000), cache: 'no-store' }
@@ -1385,6 +1480,17 @@ export async function POST(request) {
         )
       }
 
+      // VOE /upload/url fails with "file not found" on IP/Referer-locked streams from Vidara, Byse, FileHost, etc.
+      if (cleanTarget === 'voe') {
+        return NextResponse.json(
+          {
+            needsRunner: true,
+            error: 'VOE requires GitHub Runner direct upload for host-to-host relay.',
+          },
+          { status: 422 }
+        )
+      }
+
       const orderedSources = candidateSources
         .map((url) => ({
           url,
@@ -1466,33 +1572,29 @@ export async function POST(request) {
     } else if (cleanTarget === 'voe') {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}`
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
-      newFilecode = extractReturnedFilecode(uploadRes, true)
+      const queueId = uploadRes?.result?.queueID || uploadRes?.result?.id || uploadRes?.id
+      const realCode = extractReturnedFilecode(uploadRes, true)
 
-      if (!newFilecode) {
-        const queueId = uploadRes?.result?.id || uploadRes?.id
-        if (queueId) {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            await new Promise((r) => setTimeout(r, 1500))
-            const listRes = await fetch(
-              `${baseUrl}/upload/url/list?key=${encodeURIComponent(key)}&id=${encodeURIComponent(queueId)}`,
-              { cache: 'no-store' }
-            ).then((r) => r.json()).catch(() => null)
-            const rows = listRes?.list?.data || listRes?.result?.data || (Array.isArray(listRes?.result) ? listRes.result : [])
-            const item = rows.find((r) => String(r?.id) === String(queueId)) || rows[0]
-            if (item?.file_code) {
-              newFilecode = cleanFilecode(item.file_code)
-              break
-            }
-          }
-        }
+      if (queueId) {
+        return NextResponse.json({
+          success: true,
+          pendingTransfer: true,
+          targetHostType: cleanTarget,
+          transferCode: `voequeue:${queueId}:${realCode || ''}`,
+          usedMethod,
+        })
       }
 
-      if (newFilecode && title.trim()) {
-        await fetch(
-          `${baseUrl}/file/rename?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(newFilecode)}&title=${encodeURIComponent(title.trim())}`,
-          { cache: 'no-store' }
-        ).catch(() => {})
+      if (!realCode) {
+        return NextResponse.json(
+          {
+            needsRunner: true,
+            error: uploadRes?.msg || uploadRes?.message || 'VOE rejected remote URL.',
+          },
+          { status: 422 }
+        )
       }
+      newFilecode = realCode
     } else if (cleanTarget === 'dood') {
       const endpoint = `${baseUrl}/upload/url?key=${encodeURIComponent(key)}&url=${encodeURIComponent(rawMediaUrl)}${
         title.trim() ? `&new_title=${encodeURIComponent(title.trim())}` : ''
