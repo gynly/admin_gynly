@@ -119,6 +119,48 @@ function getHostOrderRank(hostType: string): number {
   return idx === -1 ? 99 : idx
 }
 
+function buildVerifiedJobState(
+  requestedTargets: string[],
+  liveServers: ServerStatusItem[],
+  fallbackSuccessTargets: string[],
+  htmlUrl?: string
+): ReconcileJobState {
+  const uniqueTargets = Array.from(new Set(requestedTargets.map((t) => t.toLowerCase())))
+  let trulySynced: string[] = []
+
+  if (liveServers.length > 0) {
+    trulySynced = uniqueTargets.filter((t) =>
+      liveServers.some((s) => s.hostType.toLowerCase() === t && s.active === true)
+    )
+  } else {
+    trulySynced = uniqueTargets.filter((t) => fallbackSuccessTargets.includes(t))
+  }
+
+  const trulyFailed = uniqueTargets.filter((t) => !trulySynced.includes(t))
+
+  if (trulyFailed.length === 0 && trulySynced.length > 0) {
+    return {
+      status: 'done',
+      stepName: `Synced (${trulySynced.join(', ').toUpperCase()})`,
+      htmlUrl,
+    }
+  }
+
+  if (trulySynced.length > 0 && trulyFailed.length > 0) {
+    return {
+      status: 'error',
+      stepName: `Synced: ${trulySynced.join(', ').toUpperCase()} • Failed: ${trulyFailed.join(', ').toUpperCase()}`,
+      htmlUrl,
+    }
+  }
+
+  return {
+    status: 'error',
+    stepName: `Failed (${trulyFailed.join(', ').toUpperCase()})`,
+    htmlUrl,
+  }
+}
+
 export default function ReconcilePage() {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -144,6 +186,7 @@ export default function ReconcilePage() {
   const completedIdsRef = useRef<Set<number>>(new Set())
   const totalTasksRef = useRef(0)
   const isDispatchingRef = useRef(false)
+  const pollingBusyRef = useRef(false)
 
   const runFullScan = async (videoList: VideoItem[], force = false) => {
     if (videoList.length === 0) return
@@ -303,7 +346,7 @@ export default function ReconcilePage() {
     )
   })
 
-  const refreshVideoStatus = async (vidId: number, videoUrl: string) => {
+  const refreshVideoStatus = async (vidId: number, videoUrl: string): Promise<ServerStatusItem[]> => {
     try {
       const checkRes = await fetch('/api/video-status', {
         method: 'POST',
@@ -316,13 +359,16 @@ export default function ReconcilePage() {
       })
       if (checkRes.ok) {
         const checkData = await checkRes.json()
-        if (checkData?.results?.[vidId]) {
-          setStatusMap((prev) => ({ ...prev, [vidId]: checkData.results[vidId] }))
+        const servers = checkData?.results?.[vidId]
+        if (Array.isArray(servers)) {
+          setStatusMap((prev) => ({ ...prev, [vidId]: servers }))
+          return servers
         }
       }
     } catch {
       // ignore
     }
+    return []
   }
 
   const markTaskFinished = (vidId: number) => {
@@ -338,9 +384,11 @@ export default function ReconcilePage() {
     if (!isReconciling || pendingRunnerCount === 0) return
 
     const timer = setInterval(async () => {
+      if (pollingBusyRef.current) return
       const entries = Object.values(pendingRunnerJobsRef.current)
       if (entries.length === 0) return
 
+      pollingBusyRef.current = true
       try {
         const res = await fetch('/api/relay-upload', {
           method: 'POST',
@@ -351,11 +399,19 @@ export default function ReconcilePage() {
           }),
         })
 
-        if (!res.ok) return
+        if (!res.ok) {
+          pollingBusyRef.current = false
+          return
+        }
         const data = await res.json()
         const results = data?.results || {}
 
-        let changedCount = false
+        const completedBatch: {
+          job: PendingRunnerJob
+          conclusion: string | null
+          htmlUrl?: string
+          nextUrl: string
+        }[] = []
 
         for (const job of entries) {
           const r = results[job.jobTag]
@@ -374,8 +430,6 @@ export default function ReconcilePage() {
           }
 
           delete pendingRunnerJobsRef.current[job.jobTag]
-          changedCount = true
-
           const nextUrl = r.updatedVideoUrl || job.latestVideoUrl
           if (r.updatedVideoUrl) {
             setVideos((prev) =>
@@ -385,33 +439,41 @@ export default function ReconcilePage() {
             )
           }
 
-          refreshVideoStatus(job.videoId, nextUrl)
-
-          if (r.conclusion === 'success') {
-            const allSynced = [...job.syncedViaRemote, ...job.runnerTargets]
-            setJobStates((prev) => ({
-              ...prev,
-              [job.videoId]: {
-                status: 'done',
-                stepName: `Synced (${allSynced.join(', ').toUpperCase()})`,
-                htmlUrl: r.htmlUrl,
-              },
-            }))
-          } else {
-            setJobStates((prev) => ({
-              ...prev,
-              [job.videoId]: {
-                status: 'error',
-                stepName: `Failed (${r.conclusion || 'error'})`,
-                htmlUrl: r.htmlUrl,
-              },
-            }))
-          }
-
-          markTaskFinished(job.videoId)
+          completedBatch.push({
+            job,
+            conclusion: r.conclusion,
+            htmlUrl: r.htmlUrl,
+            nextUrl,
+          })
         }
 
-        if (changedCount) {
+        if (completedBatch.length > 0) {
+          setPendingRunnerCount(Object.keys(pendingRunnerJobsRef.current).length)
+
+          await Promise.all(
+            completedBatch.map(async ({ job, conclusion, htmlUrl, nextUrl }) => {
+              const liveServers = await refreshVideoStatus(job.videoId, nextUrl)
+              const requestedTargets = [...job.syncedViaRemote, ...job.runnerTargets]
+              const fallbackSuccess =
+                conclusion === 'success'
+                  ? [...job.syncedViaRemote, ...job.runnerTargets]
+                  : job.syncedViaRemote
+
+              const verifiedState = buildVerifiedJobState(
+                requestedTargets,
+                liveServers,
+                fallbackSuccess,
+                htmlUrl
+              )
+
+              setJobStates((prev) => ({
+                ...prev,
+                [job.videoId]: verifiedState,
+              }))
+              markTaskFinished(job.videoId)
+            })
+          )
+
           const remaining = Object.keys(pendingRunnerJobsRef.current).length
           setPendingRunnerCount(remaining)
           if (remaining === 0 && !isDispatchingRef.current) {
@@ -420,6 +482,8 @@ export default function ReconcilePage() {
         }
       } catch {
         // retry next tick
+      } finally {
+        pollingBusyRef.current = false
       }
     }, 6000)
 
@@ -437,7 +501,7 @@ export default function ReconcilePage() {
     const syncedViaRemote: string[] = []
     const remainingRunnerTargets: string[] = []
 
-    // STEP 1: Try Fast Remote Upload (/upload/url) first for each target host
+    // STEP 1: Try Fast Remote Upload (/upload/url) first for eligible hosts
     for (const targetHost of task.targetHosts) {
       if (stopRequestedRef.current) {
         remainingRunnerTargets.push(targetHost)
@@ -448,7 +512,10 @@ export default function ReconcilePage() {
         ...prev,
         [vidId]: {
           status: 'in_progress',
-          stepName: `Step 1: Remote upload to ${targetHost.toUpperCase()}...`,
+          stepName:
+            targetHost === 'voe' || targetHost === 'vidara'
+              ? `Preparing download for ${targetHost.toUpperCase()}...`
+              : `Step 1: Remote upload to ${targetHost.toUpperCase()}...`,
         },
       }))
 
@@ -503,7 +570,7 @@ export default function ReconcilePage() {
               },
             }))
 
-            if (pollData.embedUrl && pollData.filecode && !/^ru[a-z0-9_-]+$/i.test(pollData.filecode)) {
+            if (pollData.embedUrl && pollData.filecode && !/^ru[a-z0-9_-]+$/i.test(pollData.filecode) && !pollData.filecode.startsWith('voequeue:')) {
               const saveRes = await fetch('/api/video-status', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -536,20 +603,23 @@ export default function ReconcilePage() {
       remainingRunnerTargets.push(targetHost)
     }
 
-    if (syncedViaRemote.length > 0) {
-      await refreshVideoStatus(vidId, latestVideoUrl)
-    }
-
     if (remainingRunnerTargets.length === 0) {
+      const liveServers = await refreshVideoStatus(vidId, latestVideoUrl)
+      const verifiedState = buildVerifiedJobState(
+        task.targetHosts,
+        liveServers,
+        syncedViaRemote
+      )
       setJobStates((prev) => ({
         ...prev,
-        [vidId]: {
-          status: 'done',
-          stepName: `Synced via Remote (${syncedViaRemote.join(', ').toUpperCase()})`,
-        },
+        [vidId]: verifiedState,
       }))
       markTaskFinished(vidId)
       return
+    }
+
+    if (syncedViaRemote.length > 0) {
+      await refreshVideoStatus(vidId, latestVideoUrl)
     }
 
     if (stopRequestedRef.current) {
@@ -644,6 +714,7 @@ export default function ReconcilePage() {
     stopRequestedRef.current = false
     pendingRunnerJobsRef.current = {}
     completedIdsRef.current = new Set()
+    pollingBusyRef.current = false
     setPendingRunnerCount(0)
     setIsDispatching(true)
     isDispatchingRef.current = true
@@ -663,7 +734,6 @@ export default function ReconcilePage() {
       dispatchMode === 'bulk' ? Math.min(6, tasks.length) : Math.min(dispatchMode, tasks.length)
 
     const worker = async (workerIdx: number) => {
-      // Slight stagger per worker so GitHub workflow_dispatch does not spike at 0ms
       await new Promise((r) => setTimeout(r, workerIdx * 180))
       while (!stopRequestedRef.current) {
         const idx = cursor++
@@ -686,7 +756,6 @@ export default function ReconcilePage() {
   const handleStopReconcile = () => {
     stopRequestedRef.current = true
     if (!isDispatchingRef.current) {
-      // All dispatches are already done; stop tracking cleanly
       pendingRunnerJobsRef.current = {}
       setPendingRunnerCount(0)
       setIsReconciling(false)

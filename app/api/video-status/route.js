@@ -1480,12 +1480,12 @@ export async function POST(request) {
         )
       }
 
-      // VOE /upload/url fails with "file not found" on IP/Referer-locked streams from Vidara, Byse, FileHost, etc.
-      if (cleanTarget === 'voe') {
+      // For VOE and Vidara, download the file via GitHub Runner first then upload directly
+      if (cleanTarget === 'voe' || cleanTarget === 'vidara') {
         return NextResponse.json(
           {
             needsRunner: true,
-            error: 'VOE requires GitHub Runner direct upload for host-to-host relay.',
+            error: `${cleanTarget.toUpperCase()} requires GitHub Runner download & upload.`,
           },
           { status: 422 }
         )
