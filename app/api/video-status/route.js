@@ -17,6 +17,28 @@ const DEFAULT_DOMAINS = {
 const CHROME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
+const DEAD_STATUS_VALUES = new Set([
+  'deleted',
+  'removed',
+  'disabled',
+  'content_disabled',
+  'dmca',
+  'blocked',
+  'banned',
+  'error',
+  'not_found',
+  '404',
+  'expired',
+  'suspended',
+  'failed',
+])
+
+const DEAD_HTML_REGEX =
+  /(?:file\s+(?:was|has\s+been)\s+deleted|video\s+(?:was|has\s+been)\s+(?:deleted|removed)|(?:file|video|page)\s+not\s+found|no\s+longer\s+available|this\s+(?:video|file)\s+(?:is\s+unavailable|does\s+not\s+exist|has\s+expired)|content\s+(?:is\s+)?disabled|removed\s+due\s+to\s+(?:copyright|dmca)|404\s+not\s+found|file\s+is\s+no\s+longer\s+available)/i
+
+const CF_CHALLENGE_REGEX =
+  /(?:just\s+a\s+moment\.\.\.|cf-browser-verification|challenge-platform|attention\s+required!\s*\|\s*cloudflare|enable\s+javascript\s+and\s+cookies\s+to\s+continue)/i
+
 function deriveFallbackDomain(hostType, baseUrl = '') {
   if (DEFAULT_DOMAINS[hostType]) return DEFAULT_DOMAINS[hostType]
   if (baseUrl) {
@@ -278,106 +300,6 @@ async function mergeAndSaveVideoUrl(videoId, targetHostType, newEmbedUrl, knownH
   return updatedVideoUrl
 }
 
-async function checkSingleServerStatus(url, knownHostnames, apiByType, useCache = false) {
-  const hostType = detectHostType(url, knownHostnames)
-  const candidates = extractFileCodeCandidates(url)
-  const primaryCode = candidates[0] || ''
-  const apiRow = apiByType[hostType]
-
-  if (candidates.length === 0 || !apiRow?.api_key) {
-    return {
-      url,
-      hostType,
-      filecode: primaryCode,
-      active: null,
-      statusText: !apiRow ? 'No active API' : 'Invalid URL',
-    }
-  }
-
-  const cacheKey = `${hostType}:${primaryCode}`
-  if (useCache) {
-    const cached = statusCache.get(cacheKey)
-    if (cached && Date.now() - cached.ts < STATUS_CACHE_TTL_MS) {
-      return { ...cached.data, url }
-    }
-  }
-
-  let result = null
-
-  try {
-    if (hostType === 'vidara') {
-      const base = (apiRow.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
-      for (const code of candidates) {
-        const res = await fetch(
-          `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(code)}`,
-          { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-        ).then((r) => r.json())
-
-        const info = res?.data || (Array.isArray(res?.result) ? res.result[0] : res?.result)
-        const isActive = Boolean(
-          info &&
-          (info.filecode || info.title || info.video_title || Number(info.size || info.length || info.video_length || 0) > 0) &&
-          res?.status !== 404
-        )
-        if (isActive) {
-          result = { url, hostType, filecode: code, active: true, statusText: 'Active' }
-          break
-        }
-      }
-      if (!result) {
-        result = { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
-      }
-    } else {
-      const base = apiRow.base_url.replace(/\/+$/, '')
-      for (const code of candidates) {
-        const res = await fetch(
-          `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(code)}`,
-          { signal: AbortSignal.timeout(4000), cache: 'no-store' }
-        ).then((r) => r.json())
-
-        const rawRes = res?.result
-        const info = Array.isArray(rawRes) ? rawRes[0] : rawRes?.[code] || rawRes
-        const infoStatus = String(info?.status || '').toLowerCase()
-        const isDisabledOrMissing =
-          infoStatus === 'content_disabled' ||
-          infoStatus === 'deleted' ||
-          infoStatus === 'not_found' ||
-          Number(info?.status) === 404
-
-        const isActive = Boolean(
-          res?.status === 200 &&
-          info &&
-          !isDisabledOrMissing &&
-          (info.file_code ||
-            info.filecode ||
-            info.code ||
-            info.file_title ||
-            info.title ||
-            Number(info.file_length || info.length || info.file_size || 0) > 0)
-        )
-        if (isActive) {
-          result = { url, hostType, filecode: code, active: true, statusText: 'Active' }
-          break
-        }
-      }
-      if (!result) {
-        result = { url, hostType, filecode: primaryCode, active: false, statusText: 'Inactive' }
-      }
-    }
-  } catch {
-    result = {
-      url,
-      hostType,
-      filecode: primaryCode,
-      active: false,
-      statusText: 'Unreachable',
-    }
-  }
-
-  statusCache.set(cacheKey, { data: result, ts: Date.now() })
-  return result
-}
-
 function isLikelyStreamUrl(u) {
   if (!u || typeof u !== 'string' || !u.startsWith('http')) return false
   if (isDecoyOrAdUrl(u)) return false
@@ -389,24 +311,19 @@ function isLikelyStreamUrl(u) {
 function decodeVoeJsonPayload(encoded) {
   if (!encoded || typeof encoded !== 'string') return null
   try {
-    // Step 1: ROT13 on letters
     let step1 = encoded.replace(/[a-zA-Z]/g, (c) =>
       String.fromCharCode((c <= 'Z' ? 90 : 122) >= (c = c.charCodeAt(0) + 13) ? c : c - 26)
     )
-    // Step 2: Replace delimiter tokens and strip underscores
     for (const tok of ['@$', '^^', '~@', '%?', '*~', '!!', '#_']) {
       step1 = step1.split(tok).join('_')
     }
     step1 = step1.replace(/_/g, '')
-    // Step 3: Base64 decode
     const step3 = Buffer.from(step1, 'base64').toString('utf8')
-    // Step 4: Shift -3 and reverse
     let step4 = ''
     for (let i = 0; i < step3.length; i++) {
       step4 += String.fromCharCode(step3.charCodeAt(i) - 3)
     }
     const reversed = step4.split('').reverse().join('')
-    // Step 5: Base64 decode + JSON.parse
     const jsonStr = Buffer.from(reversed, 'base64').toString('utf8')
     const parsed = JSON.parse(jsonStr)
     const hit = parsed?.source || parsed?.direct_access_url || parsed?.file || parsed?.hls
@@ -419,14 +336,378 @@ function decodeVoeJsonPayload(encoded) {
   return null
 }
 
+function evaluateApiInfoPayload(hostType, res, code) {
+  if (!res || typeof res !== 'object') {
+    return { state: 'inconclusive', reason: 'Invalid JSON' }
+  }
+
+  const topStatusNum = Number(res.status)
+  const topMsg = String(res.msg || res.message || res.error || '').toLowerCase()
+
+  if (
+    res.success === false ||
+    (res.status !== undefined && !isNaN(topStatusNum) && topStatusNum >= 400) ||
+    DEAD_STATUS_VALUES.has(String(res.status || '').toLowerCase())
+  ) {
+    const isNotFound =
+      topStatusNum === 404 ||
+      topMsg.includes('not found') ||
+      topMsg.includes('no file') ||
+      topMsg.includes('deleted')
+    return {
+      state: isNotFound ? 'dead' : 'inconclusive',
+      reason: isNotFound ? 'Not Found' : res.msg || res.error || `HTTP ${res.status}`,
+    }
+  }
+
+  let info = null
+  if (hostType === 'vidara') {
+    info = res.data || (Array.isArray(res.result) ? res.result[0] : res.result)
+    if (!info && (res.filecode || res.title || res.video_title)) info = res
+  } else {
+    const rawRes = res.result ?? res.data ?? res.file ?? res.files
+    if (Array.isArray(rawRes)) {
+      info =
+        rawRes.find(
+          (x) =>
+            String(x?.file_code || x?.filecode || x?.code || '').toLowerCase() ===
+            String(code || '').toLowerCase()
+        ) || rawRes[0]
+    } else if (rawRes && typeof rawRes === 'object') {
+      info = rawRes[code] && typeof rawRes[code] === 'object' ? rawRes[code] : rawRes
+    } else if (res.file_code || res.filecode || res.code || res.title || res.file_title) {
+      info = res
+    }
+  }
+
+  if (!info || typeof info !== 'object') {
+    return { state: 'dead', reason: 'Inactive' }
+  }
+
+  const infoStatusStr = String(
+    info.status || info.video_status || info.file_status || info.state || ''
+  ).toLowerCase()
+  const infoStatusNum = Number(info.status)
+
+  if (
+    DEAD_STATUS_VALUES.has(infoStatusStr) ||
+    (!isNaN(infoStatusNum) && infoStatusNum >= 400) ||
+    info.deleted === true ||
+    Number(info.deleted) === 1 ||
+    info.is_deleted === true ||
+    info.disabled === true ||
+    Number(info.disabled) === 1 ||
+    (info.canplay !== undefined && Number(info.canplay) === 0) ||
+    info.can_play === false
+  ) {
+    return { state: 'dead', reason: infoStatusStr === 'dmca' ? 'DMCA / Disabled' : 'Inactive' }
+  }
+
+  const sizeVal = Number(
+    info.file_length || info.length || info.video_length || info.file_size || info.size || info.duration || 0
+  )
+  const hasCodeOrTitle = Boolean(
+    info.filecode ||
+      info.file_code ||
+      info.code ||
+      info.file_title ||
+      info.video_title ||
+      info.title ||
+      info.name
+  )
+
+  if (sizeVal > 0 || hasCodeOrTitle) {
+    return { state: 'active', reason: 'Active' }
+  }
+
+  return { state: 'dead', reason: 'Inactive' }
+}
+
+async function checkVidaraStreamEndpoint(url, filecode) {
+  if (!filecode) return { state: 'inconclusive', reason: 'Invalid code' }
+  const origins = ['https://vidara.so']
+  try {
+    const origin = new URL(url).origin
+    if (!origins.includes(origin)) origins.unshift(origin)
+  } catch {
+    // ignore
+  }
+
+  for (const origin of origins) {
+    try {
+      const resp = await fetch(`${origin}/api/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': CHROME_UA,
+          Referer: url,
+        },
+        body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
+        signal: AbortSignal.timeout(5500),
+        cache: 'no-store',
+      })
+
+      if (resp.status === 404 || resp.status === 410) {
+        return { state: 'dead', reason: 'Not Found' }
+      }
+
+      const data = await resp.json().catch(() => null)
+      if (!data) continue
+
+      const sourceList = Array.isArray(data.sources) ? data.sources : []
+      const hasPlayable = [
+        data.streaming_url,
+        data.url,
+        data.stream_url,
+        data.mp4,
+        data.hls,
+        data.file,
+        ...sourceList.map((s) => s?.url || s?.file || s?.src),
+      ].some((c) => typeof c === 'string' && isLikelyStreamUrl(c))
+
+      if (hasPlayable) {
+        return { state: 'active', reason: 'Active' }
+      }
+
+      const errStr = String(data.error || data.message || data.msg || '').toLowerCase()
+      if (
+        resp.status >= 400 ||
+        errStr.includes('not found') ||
+        errStr.includes('deleted') ||
+        errStr.includes('removed') ||
+        errStr.includes('dmca')
+      ) {
+        return { state: 'dead', reason: 'Deleted / Unavailable' }
+      }
+    } catch {
+      // try next origin
+    }
+  }
+
+  return { state: 'inconclusive', reason: 'Stream check inconclusive' }
+}
+
+async function checkHtmlPageSignals(targetUrl, hostType) {
+  if (!isSafePublicUrl(targetUrl)) return { state: 'inconclusive', reason: 'Unsafe URL' }
+
+  let currentUrl = targetUrl
+  for (let hop = 0; hop < 3; hop++) {
+    try {
+      const resp = await fetch(currentUrl, {
+        headers: {
+          'User-Agent': CHROME_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          Referer: targetUrl,
+        },
+        signal: AbortSignal.timeout(6500),
+        cache: 'no-store',
+      })
+
+      if (resp.status === 404 || resp.status === 410) {
+        return { state: 'dead', reason: 'HTTP 404' }
+      }
+
+      const html = await resp.text().catch(() => '')
+      if (!html) {
+        return { state: 'inconclusive', reason: `HTTP ${resp.status}` }
+      }
+
+      if (CF_CHALLENGE_REGEX.test(html) || resp.status === 403 || resp.status === 429) {
+        return { state: 'inconclusive', reason: 'CF / Bot Guard' }
+      }
+
+      if (DEAD_HTML_REGEX.test(html)) {
+        return { state: 'dead', reason: 'Deleted / Removed' }
+      }
+
+      if (hostType === 'voe') {
+        const voeJsonMatch = html.match(
+          /<script[^>]+type=["']application\/json["'][^>]*>\s*\[\s*"([^"]{20,})"\s*\]\s*<\/script>/i
+        )
+        if (voeJsonMatch?.[1] && decodeVoeJsonPayload(voeJsonMatch[1])) {
+          return { state: 'active', reason: 'Active' }
+        }
+      }
+
+      const jsRedir =
+        html.match(/window\.location(?:\.href)?\s*=\s*['"](https?:\/\/[^'"]+)['"]/i) ||
+        html.match(/window\.location\.replace\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i)
+
+      if (jsRedir?.[1] && jsRedir[1] !== currentUrl && isSafePublicUrl(jsRedir[1])) {
+        currentUrl = jsRedir[1]
+        continue
+      }
+
+      const hasLivePlayer =
+        /(?:downloadCsrfToken|jwplayer|videojs|plyr|VOEPlayer|pass_md5|master\.m3u8|\.m3u8["'?\\]|<video[^>]*>|<source[^>]+src=)/i.test(
+          html
+        ) ||
+        /["'](?:hls|sources|file|streaming_url)["']\s*:/i.test(html)
+
+      if (hasLivePlayer) {
+        return { state: 'active', reason: 'Active' }
+      }
+
+      return { state: 'inconclusive', reason: 'No player signal' }
+    } catch {
+      return { state: 'inconclusive', reason: 'Timeout' }
+    }
+  }
+
+  return { state: 'inconclusive', reason: 'Redirect loop' }
+}
+
+async function checkEmbedPageStatus(url, hostType, candidates) {
+  const code = candidates[0] || ''
+
+  if (hostType === 'vidara') {
+    const streamCheck = await checkVidaraStreamEndpoint(url, code)
+    if (streamCheck.state !== 'inconclusive') return streamCheck
+  }
+
+  const embedCheck = await checkHtmlPageSignals(url, hostType)
+  if (embedCheck.state !== 'inconclusive') return embedCheck
+
+  if (hostType === 'filehost' || hostType === 'unknown') {
+    try {
+      const parsed = new URL(url)
+      const watchPath = parsed.pathname.replace(/^\/(?:e|d|f)\//i, '/v/')
+      if (watchPath !== parsed.pathname) {
+        const watchCheck = await checkHtmlPageSignals(`${parsed.origin}${watchPath}`, hostType)
+        if (watchCheck.state !== 'inconclusive') return watchCheck
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return embedCheck
+}
+
+async function checkSingleServerStatus(url, knownHostnames, apisByType, useCache = false) {
+  const hostType = detectHostType(url, knownHostnames)
+  const candidates = extractFileCodeCandidates(url)
+  const primaryCode = candidates[0] || ''
+  const hostApis = apisByType[hostType] || []
+
+  if (candidates.length === 0) {
+    return {
+      url,
+      hostType,
+      filecode: primaryCode,
+      active: null,
+      statusText: 'Invalid URL',
+    }
+  }
+
+  const cacheKey = `v2:${hostType}:${primaryCode}`
+  if (useCache) {
+    const cached = statusCache.get(cacheKey)
+    if (cached && Date.now() - cached.ts < STATUS_CACHE_TTL_MS) {
+      return { ...cached.data, url }
+    }
+  }
+
+  let apiVerdict = null // { state: 'active' | 'dead' | 'inconclusive', code, reason }
+
+  if (hostApis.length > 0) {
+    for (const apiRow of hostApis) {
+      if (!apiRow?.api_key) continue
+      const base = (
+        apiRow.base_url ||
+        (hostType === 'vidara' ? 'https://api.vidara.so/v1' : '')
+      ).replace(/\/+$/, '')
+      if (!base) continue
+
+      for (const code of candidates) {
+        const endpoints =
+          hostType === 'vidara'
+            ? [`${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(code)}`]
+            : [
+                `${base}/file/info?key=${encodeURIComponent(apiRow.api_key)}&file_code=${encodeURIComponent(code)}`,
+                `${base}/video/info?api_key=${encodeURIComponent(apiRow.api_key)}&filecode=${encodeURIComponent(code)}`,
+              ]
+
+        for (const ep of endpoints) {
+          try {
+            const resp = await fetch(ep, {
+              headers: { 'User-Agent': CHROME_UA },
+              signal: AbortSignal.timeout(7000),
+              cache: 'no-store',
+            })
+            const json = await resp.json().catch(() => null)
+            if (!json) continue
+
+            const evalRes = evaluateApiInfoPayload(hostType, json, code)
+            if (evalRes.state === 'active') {
+              apiVerdict = { state: 'active', code, reason: 'Active' }
+              break
+            }
+            if (evalRes.state === 'dead' && !apiVerdict) {
+              apiVerdict = { state: 'dead', code, reason: evalRes.reason }
+            }
+          } catch {
+            // try next endpoint / API key
+          }
+        }
+        if (apiVerdict?.state === 'active') break
+      }
+      if (apiVerdict?.state === 'active') break
+    }
+  }
+
+  let finalActive = null
+  let finalStatusText = 'No active API'
+  const resolvedCode = apiVerdict?.code || primaryCode
+
+  if (apiVerdict?.state === 'active') {
+    // Double-verify Vidara & embed player to catch False Live (DMCA / deleted embed)
+    const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
+    if (embedCheck.state === 'dead') {
+      finalActive = false
+      finalStatusText = embedCheck.reason || 'Deleted'
+    } else {
+      finalActive = true
+      finalStatusText = 'Active'
+    }
+  } else {
+    // API said dead, had no active API, or was inconclusive -> verify directly on embed/stream
+    const embedCheck = await checkEmbedPageStatus(url, hostType, candidates)
+    if (embedCheck.state === 'active') {
+      finalActive = true
+      finalStatusText = 'Active'
+    } else if (embedCheck.state === 'dead') {
+      finalActive = false
+      finalStatusText = embedCheck.reason || 'Inactive'
+    } else if (apiVerdict?.state === 'dead') {
+      finalActive = false
+      finalStatusText = apiVerdict.reason || 'Inactive'
+    } else {
+      finalActive = null
+      finalStatusText = hostApis.length === 0 ? 'No active API' : 'Unreachable'
+    }
+  }
+
+  const result = {
+    url,
+    hostType,
+    filecode: resolvedCode,
+    active: finalActive,
+    statusText: finalStatusText,
+  }
+
+  if (finalActive !== null) {
+    statusCache.set(cacheKey, { data: result, ts: Date.now() })
+  }
+
+  return result
+}
+
 async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targetHostType = '') {
   const candidates = extractFileCodeCandidates(activeUrl)
   const filecode = candidates[0] || ''
   if (!filecode) return ''
 
-  // Confirmed FileHost native /upload/url extractors:
-  // - VOE: https://voe.sx/e/{code}
-  // - Vidara: https://{domain}/{code} (WITHOUT /e/)
   if (targetHostType === 'filehost') {
     if (sourceHostType === 'voe') {
       return `https://voe.sx/e/${filecode}`
@@ -447,7 +728,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targ
         const base = (sourceApi.base_url || 'https://api.vidara.so/v1').replace(/\/+$/, '')
         const infoRes = await fetch(
           `${base}/video/info?api_key=${encodeURIComponent(sourceApi.api_key)}&filecode=${encodeURIComponent(filecode)}`,
-          { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+          { signal: AbortSignal.timeout(5000), cache: 'no-store' }
         ).then((r) => r.json())
         const info = infoRes?.data || (Array.isArray(infoRes?.result) ? infoRes.result[0] : infoRes?.result)
         const streamCandidates = [
@@ -484,7 +765,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targ
             Referer: activeUrl,
           },
           body: JSON.stringify({ filecode, device: 'web', codecs: [] }),
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(5000),
           cache: 'no-store',
         }).then((r) => r.json())
 
@@ -515,7 +796,7 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targ
       ]) {
         try {
           const res = await fetch(`${base}${path}`, {
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(5000),
             cache: 'no-store',
           }).then((r) => r.json())
           const rawRes = res?.result
@@ -544,11 +825,10 @@ async function tryExtractRawStreamUrl(activeUrl, sourceHostType, sourceApi, targ
       try {
         const html = await fetch(currentUrl, {
           headers: { 'User-Agent': CHROME_UA, Referer: activeUrl },
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(5500),
           cache: 'no-store',
         }).then((r) => r.text())
 
-        // VOE JSON payload decoder
         const voeJsonMatch = html.match(/<script[^>]+type=["']application\/json["'][^>]*>\s*\[\s*"([^"]{20,})"\s*\]\s*<\/script>/i)
         if (voeJsonMatch?.[1]) {
           const decodedVoe = decodeVoeJsonPayload(voeJsonMatch[1])
@@ -584,20 +864,20 @@ async function resolveCustomHostUploadState(baseUrl, key, hostType, rawCode) {
 
   const [infoRes, statusRes, encRes] = await Promise.all([
     fetch(`${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
       cache: 'no-store',
     })
       .then((r) => r.json())
       .catch(() => null),
     fetch(`${baseUrl}/urlupload/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
       cache: 'no-store',
     })
       .then((r) => r.json())
       .catch(() => null),
     hostType !== 'dood' && !isTransferCode(startCode)
       ? fetch(`${baseUrl}/file/encodings?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(startCode)}`, {
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(5000),
           cache: 'no-store',
         })
           .then((r) => r.json())
@@ -611,7 +891,7 @@ async function resolveCustomHostUploadState(baseUrl, key, hostType, rawCode) {
 
   if (isTransferCode(startCode) && !statusItem?.final_file_code && !infoItem?.file_code) {
     const listRes = await fetch(`${baseUrl}/urlupload/list?key=${encodeURIComponent(key)}`, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
       cache: 'no-store',
     })
       .then((r) => r.json())
@@ -650,7 +930,7 @@ async function resolveCustomHostUploadState(baseUrl, key, hostType, rawCode) {
   if (resolvedCode && resolvedCode !== startCode && !isTransferCode(resolvedCode)) {
     const freshInfo = await fetch(
       `${baseUrl}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(resolvedCode)}`,
-      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+      { signal: AbortSignal.timeout(5000), cache: 'no-store' }
     )
       .then((r) => r.json())
       .catch(() => null)
@@ -674,13 +954,13 @@ async function pollUploadStatus(hostType, filecode, title, apiRow, activeEmbedDo
   if (hostType === 'vidara') {
     const [statusRes, infoRes] = await Promise.all([
       fetch(`${base}/video/status?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
         cache: 'no-store',
       })
         .then((r) => r.json())
         .catch(() => null),
       fetch(`${base}/video/info?api_key=${encodeURIComponent(key)}&filecode=${encodeURIComponent(filecode)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
         cache: 'no-store',
       })
         .then((r) => r.json())
@@ -718,19 +998,19 @@ async function pollUploadStatus(hostType, filecode, title, apiRow, activeEmbedDo
   if (hostType === 'byse') {
     const [remRes, encRes, infoRes] = await Promise.all([
       fetch(`${base}/remote/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
         cache: 'no-store',
       })
         .then((r) => r.json())
         .catch(() => null),
       fetch(`${base}/encoding/status?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
         cache: 'no-store',
       })
         .then((r) => r.json())
         .catch(() => null),
       fetch(`${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(5000),
         cache: 'no-store',
       })
         .then((r) => r.json())
@@ -790,7 +1070,7 @@ async function pollUploadStatus(hostType, filecode, title, apiRow, activeEmbedDo
   if (hostType === 'voe') {
     const infoRes = await fetch(
       `${base}/file/info?key=${encodeURIComponent(key)}&file_code=${encodeURIComponent(filecode)}`,
-      { signal: AbortSignal.timeout(4000), cache: 'no-store' }
+      { signal: AbortSignal.timeout(5000), cache: 'no-store' }
     )
       .then((r) => r.json())
       .catch(() => null)
@@ -926,14 +1206,17 @@ export async function GET(request) {
       }
     }
 
-    const apiByType = {}
+    const apisByType = {}
     for (const api of apisRes.data || []) {
       const t = (api.host_type || '').toLowerCase()
-      if (api.is_active && !apiByType[t]) apiByType[t] = api
+      if (api.is_active && t) {
+        if (!apisByType[t]) apisByType[t] = []
+        apisByType[t].push(api)
+      }
     }
 
     const servers = await Promise.all(
-      urlList.map((url) => checkSingleServerStatus(url, knownHostnames, apiByType, false))
+      urlList.map((url) => checkSingleServerStatus(url, knownHostnames, apisByType, false))
     )
 
     return NextResponse.json({ servers })
@@ -946,7 +1229,6 @@ export async function POST(request) {
   try {
     const body = await request.json()
 
-    // Batch status check for Uploaded Videos cards
     if (body.action === 'batch_check') {
       const items = Array.isArray(body.items) ? body.items : []
       const force = Boolean(body.force)
@@ -971,10 +1253,13 @@ export async function POST(request) {
         }
       }
 
-      const apiByType = {}
+      const apisByType = {}
       for (const api of apisRes.data || []) {
         const t = (api.host_type || '').toLowerCase()
-        if (api.is_active && !apiByType[t]) apiByType[t] = api
+        if (api.is_active && t) {
+          if (!apisByType[t]) apisByType[t] = []
+          apisByType[t].push(api)
+        }
       }
 
       const results = {}
@@ -986,7 +1271,7 @@ export async function POST(request) {
             .filter(Boolean)
 
           const servers = await Promise.all(
-            urls.map((u) => checkSingleServerStatus(u, knownHostnames, apiByType, !force))
+            urls.map((u) => checkSingleServerStatus(u, knownHostnames, apisByType, !force))
           )
           results[item.id] = servers
         })
@@ -995,7 +1280,6 @@ export async function POST(request) {
       return NextResponse.json({ results })
     }
 
-    // Save a resolved embed URL after polling completes
     if (body.action === 'save_embed_url') {
       const { videoId, targetHostType, embedUrl } = body
       if (!videoId || !targetHostType || !embedUrl) {
@@ -1101,7 +1385,6 @@ export async function POST(request) {
         )
       }
 
-      // Prioritize VOE & Vidara first when target is FileHost (confirmed native remote extractors)
       const orderedSources = candidateSources
         .map((url) => ({
           url,
@@ -1223,7 +1506,6 @@ export async function POST(request) {
       uploadRes = await fetch(endpoint, { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
       newFilecode = extractReturnedFilecode(uploadRes)
 
-      // Brief check in case transfer resolved immediately (e.g. duplicate)
       if (newFilecode && isTransferCode(newFilecode)) {
         for (let attempt = 0; attempt < 2; attempt++) {
           const check = await pollUploadStatus(cleanTarget, newFilecode, title.trim(), targetApi, embedDomain)

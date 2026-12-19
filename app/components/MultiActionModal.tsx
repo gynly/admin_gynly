@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   X,
   Trash2,
@@ -130,6 +130,11 @@ export default function MultiActionModal({
   initialTab = 'menu',
   onSuccess,
 }: MultiActionModalProps) {
+  const [modalVideos, setModalVideos] = useState<VideoItem[]>([])
+  const wasOpenRef = useRef(false)
+  const onSuccessRef = useRef(onSuccess)
+  onSuccessRef.current = onSuccess
+
   const [tab, setTab] = useState<ActionTab>(initialTab)
   const [busy, setBusy] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null)
@@ -173,11 +178,11 @@ export default function MultiActionModal({
   const [channelUrlInput, setChannelUrlInput] = useState('')
   const [savingChannel, setSavingChannel] = useState(false)
 
-  const singleVideo = selectedVideos.length === 1 ? selectedVideos[0] : null
+  const singleVideo = modalVideos.length === 1 ? modalVideos[0] : null
 
   const existingTagsAcrossSelected = Array.from(
     new Map(
-      selectedVideos
+      modalVideos
         .flatMap((v) => parseTagsList(v.tags))
         .map((t) => [t.toLowerCase(), t])
     ).values()
@@ -202,7 +207,16 @@ export default function MultiActionModal({
   }
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      wasOpenRef.current = false
+      return
+    }
+
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
+
+    const snapshot = [...selectedVideos]
+    setModalVideos(snapshot)
     setTab(initialTab)
     setStatusMsg(null)
     setRecoveryMsg(null)
@@ -213,8 +227,8 @@ export default function MultiActionModal({
 
     localStorage.removeItem('gaynly_client_domain')
 
-    if (selectedVideos.length === 1) {
-      const v = selectedVideos[0]
+    if (snapshot.length === 1) {
+      const v = snapshot[0]
       setEditTitle(v.title || '')
       setEditVideoUrl(v.video_url || '')
       setEditThumbUrl(v.thumbnail_url || '')
@@ -227,22 +241,22 @@ export default function MultiActionModal({
       if (initialTab === 'edit') {
         checkVideoServerStatuses(v.video_url || '')
       }
-    } else if (selectedVideos.length > 1) {
+    } else if (snapshot.length > 1) {
       const uniqueModels = Array.from(
-        new Set(selectedVideos.map((v) => (v.model || '').trim()).filter(Boolean))
+        new Set(snapshot.map((v) => (v.model || '').trim()).filter(Boolean))
       )
       setModelInput(uniqueModels.length === 1 ? uniqueModels[0] : '')
 
-      const perVideoSets = selectedVideos.map(
+      const perVideoSets = snapshot.map(
         (v) => new Set(parseTagsList(v.tags).map((t) => t.toLowerCase()))
       )
-      const firstTags = parseTagsList(selectedVideos[0]?.tags)
+      const firstTags = parseTagsList(snapshot[0]?.tags)
       const commonTags = firstTags.filter((t) =>
         perVideoSets.every((s) => s.has(t.toLowerCase()))
       )
       const uniqueTags = Array.from(
         new Map(
-          selectedVideos
+          snapshot
             .flatMap((v) => parseTagsList(v.tags))
             .map((t) => [t.toLowerCase(), t])
         ).values()
@@ -257,10 +271,10 @@ export default function MultiActionModal({
       .then((d) => {
         const fetchedUrl = String(d?.siteUrl || '').trim()
         setSiteUrl(fetchedUrl)
-        setXTweetText(buildTweetText(selectedVideos, fetchedUrl))
+        setXTweetText(buildTweetText(snapshot, fetchedUrl))
       })
       .catch(() => {
-        setXTweetText(buildTweetText(selectedVideos, ''))
+        setXTweetText(buildTweetText(snapshot, ''))
       })
 
     fetch('/api/models')
@@ -371,7 +385,7 @@ export default function MultiActionModal({
                 text: `GitHub Runner finished uploading to ${relayJob.targetHost.toUpperCase()} and updated Supabase!`,
               })
               checkVideoServerStatuses(nextUrls)
-              onSuccess()
+              onSuccessRef.current()
             } else {
               setRecoveryMsg({
                 type: 'err',
@@ -386,11 +400,11 @@ export default function MultiActionModal({
     }, 5000)
 
     return () => clearTimeout(timer)
-  }, [isOpen, relayJob, singleVideo, editVideoUrl, onSuccess])
+  }, [isOpen, relayJob, singleVideo, editVideoUrl])
 
   if (!isOpen) return null
 
-  const selectedIds = selectedVideos.map((v) => v.id)
+  const selectedIds = modalVideos.map((v) => v.id)
 
   const handleOpenEditTab = () => {
     setTab('edit')
@@ -431,7 +445,7 @@ export default function MultiActionModal({
       if (!res.ok) throw new Error(data.error || 'Failed to update video details')
 
       setStatusMsg({ type: 'ok', text: 'Video details updated!' })
-      onSuccess()
+      onSuccessRef.current()
     } catch (err) {
       setStatusMsg({
         type: 'err',
@@ -490,7 +504,7 @@ export default function MultiActionModal({
           text: `Step 1 Remote Upload succeeded for ${targetHostType.toUpperCase()} and updated Supabase!`,
         })
         checkVideoServerStatuses(nextUrls)
-        onSuccess()
+        onSuccessRef.current()
         setStartingRelay(false)
         return
       }
@@ -544,7 +558,7 @@ export default function MultiActionModal({
                 text: `Step 1 Remote Upload finished on ${targetHostType.toUpperCase()} and updated Supabase!`,
               })
               checkVideoServerStatuses(saveData.updatedVideoUrl)
-              onSuccess()
+              onSuccessRef.current()
               transferResolved = true
               break
             }
@@ -626,7 +640,7 @@ export default function MultiActionModal({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Delete failed')
-      onSuccess()
+      onSuccessRef.current()
       onClose()
     } catch (e) {
       setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Delete failed' })
@@ -650,7 +664,7 @@ export default function MultiActionModal({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to tag model')
-      onSuccess()
+      onSuccessRef.current()
       onClose()
     } catch (e) {
       setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to tag model' })
@@ -674,7 +688,7 @@ export default function MultiActionModal({
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to save tags')
-      onSuccess()
+      onSuccessRef.current()
       onClose()
     } catch (e) {
       setStatusMsg({ type: 'err', text: e instanceof Error ? e.message : 'Failed to save tags' })
@@ -723,9 +737,10 @@ export default function MultiActionModal({
     if (!confirm('Remove this channel from the list?')) return
     try {
       await fetch(`/api/myvidster?channel_id=${encodeURIComponent(chId)}`, { method: 'DELETE' })
-      setMvChannels((prev) => prev.filter((c) => c.channel_id !== chId))
+      const nextChannels = mvChannels.filter((c) => c.channel_id !== chId)
+      setMvChannels(nextChannels)
       if (selectedChannelId === chId) {
-        setSelectedChannelId(mvChannels[0]?.channel_id || '')
+        setSelectedChannelId(nextChannels[0]?.channel_id || '')
       }
     } catch {
       // silent
@@ -742,7 +757,7 @@ export default function MultiActionModal({
     if (!res.ok) throw new Error(data.error || 'Failed to save Client Site Domain')
     const saved = String(data.siteUrl || rawUrl).trim()
     setSiteUrl(saved)
-    setXTweetText(buildTweetText(selectedVideos, saved))
+    setXTweetText(buildTweetText(modalVideos, saved))
     return saved
   }
 
@@ -789,9 +804,9 @@ export default function MultiActionModal({
     let successCount = 0
     let lastError = ''
 
-    for (let i = 0; i < selectedVideos.length; i++) {
-      const vid = selectedVideos[i]
-      setMvProgress(`[${i + 1}/${selectedVideos.length}] Bookmarking: ${vid.title}`)
+    for (let i = 0; i < modalVideos.length; i++) {
+      const vid = modalVideos[i]
+      setMvProgress(`[${i + 1}/${modalVideos.length}] Bookmarking: ${vid.title}`)
 
       try {
         const res = await fetch('/api/myvidster', {
@@ -816,7 +831,7 @@ export default function MultiActionModal({
         lastError = err instanceof Error ? err.message : 'Network error'
       }
 
-      if (i < selectedVideos.length - 1) {
+      if (i < modalVideos.length - 1) {
         const waitMs = (i + 1) % 14 === 0 ? 65000 : 4200
         setMvProgress(
           waitMs > 5000
@@ -830,13 +845,13 @@ export default function MultiActionModal({
     setBusy(false)
     setMvProgress('')
 
-    if (successCount === selectedVideos.length) {
+    if (successCount === modalVideos.length) {
       setStatusMsg({ type: 'ok', text: `Success! ${successCount} video(s) bookmarked to MyVidster.` })
-      onSuccess()
+      onSuccessRef.current()
     } else {
       setStatusMsg({
         type: 'err',
-        text: `${successCount} / ${selectedVideos.length} succeeded. Error: ${lastError}`,
+        text: `${successCount} / ${modalVideos.length} succeeded. Error: ${lastError}`,
       })
     }
   }
@@ -853,12 +868,13 @@ export default function MultiActionModal({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: selectedIds, action: 'mark_bookmarked' }),
     })
-    onSuccess()
+    onSuccessRef.current()
     onClose()
   }
 
   const recoverySource = activeServers[0] || null
-  const canRecoverOrBackup = Boolean(recoverySource && targetHostOptions.length > 0 && selectedTargetHost)
+  const canAutoBackup = Boolean(recoverySource && targetHostOptions.length > 0 && selectedTargetHost)
+  const canManualRecover = Boolean(targetHostOptions.length > 0 && selectedTargetHost)
   const areAllServersDead =
     serverStatuses.length > 0 &&
     activeServers.length === 0 &&
@@ -871,14 +887,14 @@ export default function MultiActionModal({
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10 mb-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Bulk Actions ({selectedVideos.length} selected)
+              Bulk Actions ({modalVideos.length} selected)
             </h3>
             <p className="text-[11px] text-slate-400 dark:text-zinc-500">
               {tab === 'menu' && 'Choose an action to apply'}
               {tab === 'edit' && 'Edit title, tags, links & check host status'}
               {tab === 'delete' && 'Confirm permanent deletion'}
               {tab === 'model' && 'Assign performer / model'}
-              {tab === 'tags' && (selectedVideos.length === 1 ? 'Edit video tags' : 'Update tags on selected videos')}
+              {tab === 'tags' && (modalVideos.length === 1 ? 'Edit video tags' : 'Update tags on selected videos')}
               {tab === 'bookmark' && 'Syndicate to MyVidster or X.com'}
             </p>
           </div>
@@ -909,7 +925,7 @@ export default function MultiActionModal({
         {/* TAB 0: MENU */}
         {tab === 'menu' && (
           <div className="grid grid-cols-1 gap-2">
-            {selectedVideos.length === 1 && (
+            {modalVideos.length === 1 && (
               <button
                 type="button"
                 onClick={handleOpenEditTab}
@@ -1151,7 +1167,7 @@ export default function MultiActionModal({
                 </div>
               )}
 
-              {canRecoverOrBackup && recoverySource && (
+              {canManualRecover && (
                 <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
                   <div>
                     <p className="text-[10.5px] font-bold text-slate-600 dark:text-zinc-400 mb-1.5">
@@ -1185,19 +1201,21 @@ export default function MultiActionModal({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={startingRelay || isRelayRunning}
-                    onClick={() => handleStartGitHubRelay(selectedTargetHost, false)}
-                    className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    {startingRelay || isRelayRunning ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
-                    ) : (
-                      <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
-                    )}
-                    Backup / Relay ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
-                  </button>
+                  {canAutoBackup && recoverySource && (
+                    <button
+                      type="button"
+                      disabled={startingRelay || isRelayRunning}
+                      onClick={() => handleStartGitHubRelay(selectedTargetHost, false)}
+                      className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                    >
+                      {startingRelay || isRelayRunning ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
+                      ) : (
+                        <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
+                      )}
+                      Backup / Relay ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
+                    </button>
+                  )}
 
                   {/* Manual Direct Raw Link -> Step 1 Remote / Step 2 Runner */}
                   <div className="p-2.5 rounded-xl border bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10 space-y-2">
@@ -1340,7 +1358,7 @@ export default function MultiActionModal({
             <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 flex items-start gap-2.5">
               <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
               <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
-                Are you sure you want to delete <strong>{selectedVideos.length}</strong> video(s)? This cannot be undone.
+                Are you sure you want to delete <strong>{modalVideos.length}</strong> video(s)? This cannot be undone.
               </p>
             </div>
             <div className="flex gap-2">
@@ -1473,7 +1491,7 @@ export default function MultiActionModal({
               </div>
             </div>
 
-            {selectedVideos.length > 1 && (
+            {modalVideos.length > 1 && (
               <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
                 <button
                   type="button"
@@ -1575,7 +1593,7 @@ export default function MultiActionModal({
                   onChange={(e) => {
                     const nextVal = e.target.value
                     setSiteUrl(nextVal)
-                    setXTweetText(buildTweetText(selectedVideos, nextVal))
+                    setXTweetText(buildTweetText(modalVideos, nextVal))
                   }}
                   className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
                 />
