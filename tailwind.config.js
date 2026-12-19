@@ -6,7 +6,13 @@ module.exports = {
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   theme: {
-    extend: {},
+    extend: {
+      fontFamily: {
+        sans: ['var(--font-rajdhani)', 'Rajdhani', 'sans-serif'],
+        orbitron: ['var(--font-orbitron)', 'Orbitron', 'sans-serif'],
+        rajdhani: ['var(--font-rajdhani)', 'Rajdhani', 'sans-serif'],
+      },
+    },
   },
   plugins: [],
 }

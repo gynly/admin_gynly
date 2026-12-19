@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import TopBar from '@/app/components/TopBar'
 import Sidebar from '@/app/components/Sidebar'
 import {
-  PlusSquare,
   Sparkles,
   Folder,
   ArrowLeft,
@@ -310,8 +309,14 @@ export default function AddImportPage() {
     setImportingBulk(false)
   }
 
+  const inputStyle = {
+    background: 'var(--bg)',
+    border: '1px solid var(--line)',
+    color: 'var(--ink)',
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-16 transition-colors">
+    <div className="min-h-screen flex flex-col pb-16">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -320,30 +325,34 @@ export default function AddImportPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-5 flex-1">
-        <div className="mb-4">
-          <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <PlusSquare className="w-5 h-5 text-[#EE6C4D]" />
-            Add / Import Videos
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Single add with auto-fetch or bulk import from Vidara, Byse & LuluStream
-          </p>
-        </div>
+      <div className="hero">
+        <div className="eyebrow">// CONTENT IMPORT</div>
+        <h1>Add / Import Videos</h1>
+        <p>Single add with auto-fetch or bulk import from Vidara, Byse &amp; LuluStream.</p>
+        <div className="grid-floor" />
+      </div>
 
+      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
         {/* Mode Switcher */}
-        <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1 mb-5 max-w-sm">
+        <div
+          className="grid grid-cols-2 p-1 rounded-xl gap-1 mb-5 max-w-sm"
+          style={{ background: 'var(--bg2)', border: '1px solid var(--line)' }}
+        >
           <button
             type="button"
             onClick={() => {
               setMode('single')
               setStatusBanner(null)
             }}
-            className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            className="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+            style={
               mode === 'single'
-                ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
-            }`}
+                ? {
+                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                    color: '#0d0221',
+                  }
+                : { color: 'var(--sub)' }
+            }
           >
             <Plus className="w-3.5 h-3.5" />
             Single Add / Import
@@ -354,11 +363,15 @@ export default function AddImportPage() {
               setMode('bulk')
               setStatusBanner(null)
             }}
-            className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            className="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+            style={
               mode === 'bulk'
-                ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
-            }`}
+                ? {
+                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                    color: '#0d0221',
+                  }
+                : { color: 'var(--sub)' }
+            }
           >
             <Download className="w-3.5 h-3.5" />
             Bulk Host Import
@@ -367,11 +380,20 @@ export default function AddImportPage() {
 
         {statusBanner && (
           <div
-            className={`mb-4 p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+            className="mb-4 p-3 rounded-xl border text-xs font-semibold flex items-center gap-2"
+            style={
               statusBanner.type === 'ok'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-            }`}
+                ? {
+                    background: 'rgba(16, 185, 129, 0.14)',
+                    borderColor: 'rgba(16, 185, 129, 0.45)',
+                    color: '#6ee7b7',
+                  }
+                : {
+                    background: 'rgba(255, 62, 200, 0.14)',
+                    borderColor: 'var(--pink)',
+                    color: 'var(--pink)',
+                  }
+            }
           >
             {statusBanner.type === 'ok' ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -385,20 +407,22 @@ export default function AddImportPage() {
         {mode === 'single' ? (
           <form
             onSubmit={handleSaveSingle}
-            className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 sm:p-5 space-y-4 max-w-2xl"
+            className="rounded-2xl p-4 sm:p-5 space-y-4 max-w-2xl"
+            style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
           >
             {/* URL Input + Auto-Fetch */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-slate-700 dark:text-zinc-300 flex items-center gap-1">
-                  <Link2 className="w-3.5 h-3.5 text-[#EE6C4D]" />
+              <div className="flex items-center justify-between mb-1.5 gap-2">
+                <label className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--ink)' }}>
+                  <Link2 className="w-3.5 h-3.5" style={{ color: 'var(--cyan)' }} />
                   Embed / Video URL or Host Filecode
                 </label>
                 {hostApis.length > 0 && (
                   <select
                     value={selectedApiForFetch}
                     onChange={(e) => setSelectedApiForFetch(e.target.value)}
-                    className="text-[11px] bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-lg px-2 py-0.5 text-slate-600 dark:text-zinc-300 outline-none"
+                    className="text-[11px] rounded-lg px-2 py-1 outline-none"
+                    style={inputStyle}
                   >
                     <option value="">Auto-detect host API</option>
                     {hostApis.map((api) => (
@@ -417,13 +441,19 @@ export default function AddImportPage() {
                   value={videoUrlInput}
                   onChange={(e) => setVideoUrlInput(e.target.value)}
                   placeholder="https://vidara.so/e/... or https://byse.sx/e/..."
-                  className="flex-1 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="flex-1 rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
                 <button
                   type="button"
                   onClick={handleAutoFetchSingle}
                   disabled={fetchingMeta || !videoUrlInput.trim()}
-                  className="px-3.5 py-2 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[10.5px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  style={{
+                    background: 'rgba(61, 243, 255, 0.16)',
+                    border: '1px solid var(--cyan)',
+                    color: 'var(--cyan)',
+                  }}
                 >
                   {fetchingMeta ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -433,63 +463,76 @@ export default function AddImportPage() {
                   Fetch
                 </button>
               </div>
-              <p className="text-[10px] text-slate-400 dark:text-zinc-500 mt-1">
+              <p className="text-[10px] mt-1" style={{ color: 'var(--sub)' }}>
                 Tip: Separate multiple server URLs with a comma (Server 1, Server 2).
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Title</label>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                  Title
+                </label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Enter video title..."
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Duration</label>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                  Duration
+                </label>
                 <input
                   type="text"
                   value={duration}
                   onChange={(e) => setDuration(e.target.value)}
                   placeholder="12:45"
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Thumbnail URL</label>
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                Thumbnail URL
+              </label>
               <input
                 type="text"
                 value={thumbnailUrl}
                 onChange={(e) => setThumbnailUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
               {thumbnailUrl && (
                 <img
                   src={thumbnailUrl}
                   alt="Preview"
-                  className="mt-2 w-40 aspect-video object-cover rounded-md border border-slate-200 dark:border-white/10"
+                  className="mt-2 w-40 aspect-video object-cover rounded-lg"
+                  style={{ border: '1px solid var(--line)' }}
                 />
               )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Model / Creator</label>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                  Model / Creator
+                </label>
                 <input
                   type="text"
                   list="models-datalist"
                   value={modelName}
                   onChange={(e) => setModelName(e.target.value)}
                   placeholder="Optional"
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
                 <datalist id="models-datalist">
                   {models.map((m) => (
@@ -499,22 +542,28 @@ export default function AddImportPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Extra Tags</label>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                  Extra Tags
+                </label>
                 <input
                   type="text"
                   value={tags}
                   onChange={(e) => setTags(e.target.value)}
                   placeholder="asian, hd, twink"
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Collection (Auto-Tag)</label>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                  Collection (Auto-Tag)
+                </label>
                 <select
                   value={section}
                   onChange={(e) => setSection(e.target.value as 'gay' | 'straight')}
-                  className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-zinc-100 outline-none"
+                  className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 >
                   <option value="gay">Gay (gay)</option>
                   <option value="straight">Straight (straight)</option>
@@ -523,20 +572,27 @@ export default function AddImportPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">Description</label>
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                Description
+              </label>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional video description..."
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl p-3 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl p-3 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             <button
               type="submit"
               disabled={savingSingle}
-              className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto px-6 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              style={{
+                background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                color: '#0d0221',
+              }}
             >
               {savingSingle ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               Publish Video
@@ -546,15 +602,21 @@ export default function AddImportPage() {
           /* BULK IMPORT VIEW */
           <div className="space-y-4">
             {hostApis.length === 0 ? (
-              <div className="p-6 rounded-2xl border border-dashed border-slate-200 dark:border-white/15 text-center text-xs text-slate-500 dark:text-zinc-400">
+              <div
+                className="p-6 rounded-2xl text-center text-xs"
+                style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+              >
                 No active Vidara / Byse / LuluStream APIs found. Add one in <strong>API Credentials</strong> first!
               </div>
             ) : (
               <>
                 {/* Host Picker & Batch Defaults */}
-                <div className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div
+                  className="rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3"
+                  style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+                >
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       Select Host API
                     </label>
                     <select
@@ -564,7 +626,8 @@ export default function AddImportPage() {
                         setCurrentFldId('0')
                         setFolderHistory([{ id: '0', name: 'Root' }])
                       }}
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
+                      className="w-full rounded-xl px-2.5 py-2 text-xs font-semibold outline-none"
+                      style={inputStyle}
                     >
                       {hostApis.map((api) => (
                         <option key={api.id} value={api.id}>
@@ -575,7 +638,7 @@ export default function AddImportPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       Batch Model (Optional)
                     </label>
                     <input
@@ -583,12 +646,13 @@ export default function AddImportPage() {
                       value={bulkModel}
                       onChange={(e) => setBulkModel(e.target.value)}
                       placeholder="Creator name"
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none"
+                      className="w-full rounded-xl px-2.5 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                      style={inputStyle}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       Extra Batch Tags (Optional)
                     </label>
                     <input
@@ -596,18 +660,20 @@ export default function AddImportPage() {
                       value={bulkTags}
                       onChange={(e) => setBulkTags(e.target.value)}
                       placeholder="hd, featured"
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none"
+                      className="w-full rounded-xl px-2.5 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                      style={inputStyle}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       Collection (Auto-Tag)
                     </label>
                     <select
                       value={bulkSection}
                       onChange={(e) => setBulkSection(e.target.value as 'gay' | 'straight')}
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
+                      className="w-full rounded-xl px-2.5 py-2 text-xs font-semibold outline-none"
+                      style={inputStyle}
                     >
                       <option value="gay">Gay (gay)</option>
                       <option value="straight">Straight (straight)</option>
@@ -626,7 +692,12 @@ export default function AddImportPage() {
                           setFolderHistory(nextHist)
                           setCurrentFldId(nextHist[nextHist.length - 1].id)
                         }}
-                        className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                        className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)]"
+                        style={{
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--ink)',
+                        }}
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
                       </button>
@@ -639,11 +710,20 @@ export default function AddImportPage() {
                           setFolderHistory(folderHistory.slice(0, idx + 1))
                           setCurrentFldId(item.id)
                         }}
-                        className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                        className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
+                        style={
                           idx === folderHistory.length - 1
-                            ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
-                            : 'bg-slate-100 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-white/10'
-                        }`}
+                            ? {
+                                background: 'rgba(61, 243, 255, 0.16)',
+                                border: '1px solid var(--cyan)',
+                                color: 'var(--cyan)',
+                              }
+                            : {
+                                background: 'var(--card)',
+                                border: '1px solid var(--line)',
+                                color: 'var(--sub)',
+                              }
+                        }
                       >
                         {item.name}
                       </button>
@@ -654,13 +734,18 @@ export default function AddImportPage() {
                     <button
                       type="button"
                       onClick={toggleSelectAllFiles}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer hover:border-[var(--cyan)]"
+                      style={{
+                        background: 'var(--card)',
+                        border: '1px solid var(--line)',
+                        color: 'var(--ink)',
+                      }}
                     >
                       {filteredHostFiles.length > 0 &&
                       filteredHostFiles.every((f) => selectedCodes.includes(f.filecode)) ? (
-                        <CheckSquare className="w-3.5 h-3.5 text-[#EE6C4D]" />
+                        <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--pink)' }} />
                       ) : (
-                        <Square className="w-3.5 h-3.5" />
+                        <Square className="w-3.5 h-3.5" style={{ color: 'var(--sub)' }} />
                       )}
                       Select All
                     </button>
@@ -669,7 +754,11 @@ export default function AddImportPage() {
                       type="button"
                       disabled={selectedCodes.length === 0 || importingBulk}
                       onClick={handleBulkImport}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg hover:brightness-110 disabled:opacity-40 font-orbitron text-[11px] font-bold cursor-pointer"
+                      style={{
+                        background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                        color: '#0d0221',
+                      }}
                     >
                       {importingBulk ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -692,10 +781,14 @@ export default function AddImportPage() {
                           setFolderHistory((prev) => [...prev, { id: fl.fld_id, name: fl.name }])
                           setCurrentFldId(fl.fld_id)
                         }}
-                        className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#121826] hover:bg-slate-100 dark:hover:bg-white/5 border border-slate-200 dark:border-white/10 text-left transition cursor-pointer"
+                        className="flex items-center gap-2 p-2.5 rounded-xl text-left transition cursor-pointer hover:border-[var(--cyan)]"
+                        style={{
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                        }}
                       >
-                        <Folder className="w-4 h-4 text-amber-500 shrink-0" />
-                        <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200 truncate">
+                        <Folder className="w-4 h-4 shrink-0" style={{ color: 'var(--cyan)' }} />
+                        <span className="text-xs font-semibold truncate" style={{ color: 'var(--ink)' }}>
                           {fl.name}
                         </span>
                       </button>
@@ -707,11 +800,20 @@ export default function AddImportPage() {
                 {loadingHost ? (
                   <div className="video-grid-4">
                     {[...Array(8)].map((_, i) => (
-                      <div key={i} className="aspect-video rounded-md bg-slate-100 dark:bg-[#161920] animate-pulse" />
+                      <div key={i} className="video-card animate-pulse">
+                        <div className="video-thumb" />
+                        <div className="video-meta">
+                          <div className="h-3 rounded w-3/4 mb-1.5" style={{ background: 'var(--line)' }} />
+                          <div className="h-2.5 rounded w-1/2" style={{ background: 'var(--line)' }} />
+                        </div>
+                      </div>
                     ))}
                   </div>
                 ) : filteredHostFiles.length === 0 ? (
-                  <div className="text-center py-12 text-xs text-slate-400 dark:text-zinc-500 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl">
+                  <div
+                    className="text-center py-12 text-xs rounded-2xl"
+                    style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+                  >
                     No videos in this folder.
                   </div>
                 ) : (
@@ -732,9 +834,10 @@ export default function AddImportPage() {
                                 src={file.thumbnail}
                                 alt={file.title}
                                 className="video-thumb-img"
+                                loading="lazy"
                               />
                             ) : (
-                              <div className="w-full h-full bg-slate-200 dark:bg-[#161920]" />
+                              <div className="w-full h-full" style={{ background: 'var(--bg2)' }} />
                             )}
 
                             <div
@@ -746,7 +849,7 @@ export default function AddImportPage() {
                             </div>
 
                             {imported && (
-                              <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-[4px]">
+                              <span className="font-orbitron absolute top-1.5 right-1.5 bg-emerald-500 text-[#0d0221] text-[8.5px] font-bold px-1.5 py-[2px] rounded z-[2]">
                                 Imported
                               </span>
                             )}

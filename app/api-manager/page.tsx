@@ -251,8 +251,14 @@ export default function ApiManagerPage() {
       d.host_type.toLowerCase().includes(searchQuery.toLowerCase())
   )
 
+  const inputStyle = {
+    background: 'var(--bg)',
+    border: '1px solid var(--line)',
+    color: 'var(--ink)',
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-12 transition-colors">
+    <div className="min-h-screen flex flex-col pb-12">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -261,29 +267,31 @@ export default function ApiManagerPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-5 flex-1">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <KeyRound className="w-5 h-5 text-[#EE6C4D]" />
-              API Credentials & Embed Domains
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Manage Vidara, Byse, LuluStream, VOE, DoodStream, Custom Hosts & MyVidster
-            </p>
-          </div>
-        </div>
+      <div className="hero">
+        <div className="eyebrow">// HOST CONFIGURATION</div>
+        <h1>API Credentials &amp; Domains</h1>
+        <p>Manage Vidara, Byse, LuluStream, VOE, DoodStream, Custom Hosts &amp; MyVidster.</p>
+        <div className="grid-floor" />
+      </div>
 
+      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
         {/* Sub-Tabs */}
-        <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1 mb-5 max-w-sm">
+        <div
+          className="grid grid-cols-2 p-1 rounded-xl gap-1 mb-5 max-w-sm"
+          style={{ background: 'var(--bg2)', border: '1px solid var(--line)' }}
+        >
           <button
             type="button"
             onClick={() => setActiveTab('apis')}
-            className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            className="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+            style={
               activeTab === 'apis'
-                ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
-            }`}
+                ? {
+                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                    color: '#0d0221',
+                  }
+                : { color: 'var(--sub)' }
+            }
           >
             <KeyRound className="w-3.5 h-3.5" />
             Host APIs ({apis.length})
@@ -291,11 +299,15 @@ export default function ApiManagerPage() {
           <button
             type="button"
             onClick={() => setActiveTab('domains')}
-            className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            className="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+            style={
               activeTab === 'domains'
-                ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
-            }`}
+                ? {
+                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                    color: '#0d0221',
+                  }
+                : { color: 'var(--sub)' }
+            }
           >
             <Globe className="w-3.5 h-3.5" />
             Embed Domains ({domains.length})
@@ -303,7 +315,14 @@ export default function ApiManagerPage() {
         </div>
 
         {errorMsg && (
-          <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-medium text-red-700 dark:text-red-300">
+          <div
+            className="mb-4 p-3 rounded-xl text-xs font-medium"
+            style={{
+              background: 'rgba(255, 62, 200, 0.12)',
+              border: '1px solid var(--pink)',
+              color: 'var(--pink)',
+            }}
+          >
             {errorMsg}
           </div>
         )}
@@ -313,21 +332,26 @@ export default function ApiManagerPage() {
             {/* Add API Form */}
             <form
               onSubmit={handleAddApi}
-              className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 space-y-3"
+              className="rounded-2xl p-4 space-y-3"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
             >
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
-                Add New API Credential
+              <h2
+                className="font-orbitron text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--cyan)' }}
+              >
+                // Add New API Credential
               </h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                     Host Provider
                   </label>
                   <select
                     value={hostType}
                     onChange={(e) => handleHostTypeChange(e.target.value)}
-                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                    className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--cyan)]"
+                    style={inputStyle}
                   >
                     <option value="vidara">Vidara (api.vidara.so)</option>
                     <option value="byse">Byse (api.byse.sx)</option>
@@ -340,7 +364,7 @@ export default function ApiManagerPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                     Account Label
                   </label>
                   <input
@@ -349,14 +373,15 @@ export default function ApiManagerPage() {
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder="e.g. VOE 01 / DOOD 01 / Vidara 01"
-                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                    className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                    style={inputStyle}
                   />
                 </div>
               </div>
 
               {hostType === 'custom' && (
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                     Custom Host Key / Slug (lowercase, no spaces)
                   </label>
                   <input
@@ -365,14 +390,15 @@ export default function ApiManagerPage() {
                     value={customHostType}
                     onChange={(e) => setCustomHostType(e.target.value)}
                     placeholder="e.g. filemoon, streamtape, mixdrop"
-                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                    className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                    style={inputStyle}
                   />
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                     {hostType === 'myvidster' ? 'MyVidster API Token' : 'API Key'}
                   </label>
                   <input
@@ -381,13 +407,14 @@ export default function ApiManagerPage() {
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     placeholder="Paste your API key / token..."
-                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                    className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                    style={inputStyle}
                   />
                 </div>
 
                 {hostType === 'myvidster' ? (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       MyVidster User ID
                     </label>
                     <input
@@ -396,12 +423,13 @@ export default function ApiManagerPage() {
                       value={clientId}
                       onChange={(e) => setClientId(e.target.value)}
                       placeholder="e.g. 1234567"
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                      className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                      style={inputStyle}
                     />
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                       Base API URL
                     </label>
                     <input
@@ -410,7 +438,8 @@ export default function ApiManagerPage() {
                       value={baseUrl}
                       onChange={(e) => setBaseUrl(e.target.value)}
                       placeholder="https://voe.sx/api or custom host /api"
-                      className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                      className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                      style={inputStyle}
                     />
                   </div>
                 )}
@@ -419,7 +448,11 @@ export default function ApiManagerPage() {
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[11px] font-bold transition cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 Save API Credential
@@ -430,11 +463,21 @@ export default function ApiManagerPage() {
             {loading ? (
               <div className="space-y-2.5">
                 {[...Array(3)].map((_, i) => (
-                  <div key={i} className="h-20 rounded-xl bg-slate-100 dark:bg-[#161920] animate-pulse" />
+                  <div
+                    key={i}
+                    className="h-20 rounded-xl animate-pulse"
+                    style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+                  />
                 ))}
               </div>
             ) : filteredApis.length === 0 ? (
-              <div className="text-center py-12 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl text-xs text-slate-400 dark:text-zinc-500">
+              <div
+                className="text-center py-12 rounded-2xl text-xs"
+                style={{
+                  border: '1px dashed var(--line)',
+                  color: 'var(--sub)',
+                }}
+              >
                 No API credentials saved yet. Add one above!
               </div>
             ) : (
@@ -449,31 +492,42 @@ export default function ApiManagerPage() {
                   return (
                     <div
                       key={item.id}
-                      className="bg-white dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition hover:border-[var(--cyan)]"
+                      style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-white/10">
+                          <span
+                            className="font-orbitron text-[9px] font-bold uppercase px-2 py-0.5 rounded"
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--cyan)',
+                            }}
+                          >
                             {item.host_type}
                           </span>
-                          <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          <h3 className="text-sm font-bold truncate" style={{ color: 'var(--ink)' }}>
                             {item.label}
                           </h3>
                           {item.client_id && (
-                            <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                            <span className="text-[11px] font-mono" style={{ color: 'var(--sub)' }}>
                               ID: {item.client_id}
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2 mt-1.5 text-xs font-mono text-slate-500 dark:text-zinc-400">
+                        <div
+                          className="flex items-center gap-2 mt-1.5 text-xs font-mono"
+                          style={{ color: 'var(--sub)' }}
+                        >
                           <span className="truncate">
                             {isRevealed ? item.api_key : maskedKey}
                           </span>
                           <button
                             type="button"
                             onClick={() => toggleReveal(item.id)}
-                            className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                            className="hover:text-[var(--cyan)] cursor-pointer"
                             title={isRevealed ? 'Hide key' : 'Show key'}
                           >
                             {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -481,18 +535,18 @@ export default function ApiManagerPage() {
                           <button
                             type="button"
                             onClick={() => copyKey(item.id, item.api_key)}
-                            className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                            className="hover:text-[var(--cyan)] cursor-pointer"
                             title="Copy key"
                           >
                             {copiedId === item.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </div>
 
-                        <p className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono truncate mt-0.5">
+                        <p className="text-[10px] font-mono truncate mt-0.5" style={{ color: 'var(--sub)', opacity: 0.75 }}>
                           {item.base_url}
                         </p>
                       </div>
@@ -501,11 +555,20 @@ export default function ApiManagerPage() {
                         <button
                           type="button"
                           onClick={() => handleToggleApi(item)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer"
+                          style={
                             item.is_active
-                              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
-                              : 'bg-slate-50 dark:bg-[#161D2C] border-slate-200 dark:border-white/10 text-slate-500 dark:text-zinc-400'
-                          }`}
+                              ? {
+                                  background: 'rgba(16, 185, 129, 0.14)',
+                                  borderColor: 'rgba(16, 185, 129, 0.45)',
+                                  color: '#6ee7b7',
+                                }
+                              : {
+                                  background: 'var(--bg)',
+                                  borderColor: 'var(--line)',
+                                  color: 'var(--sub)',
+                                }
+                          }
                         >
                           {item.is_active ? (
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -518,7 +581,12 @@ export default function ApiManagerPage() {
                         <button
                           type="button"
                           onClick={() => handleDeleteApi(item.id)}
-                          className="p-2 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/30 transition cursor-pointer"
+                          className="p-2 rounded-lg transition cursor-pointer"
+                          style={{
+                            background: 'rgba(239, 68, 68, 0.16)',
+                            border: '1px solid rgba(239, 68, 68, 0.45)',
+                            color: '#fca5a5',
+                          }}
                           title="Delete API"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -535,23 +603,37 @@ export default function ApiManagerPage() {
             {/* Add Embed Domain Form */}
             <form
               onSubmit={handleAddDomain}
-              className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 space-y-3"
+              className="rounded-2xl p-4 space-y-3"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
             >
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
-                Add Active Embed Domain
+              <h2
+                className="font-orbitron text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--cyan)' }}
+              >
+                // Add Active Embed Domain
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
                 Used when generating embed links (e.g.{' '}
-                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://vidara.so</code>,{' '}
-                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://voe.sx</code>,{' '}
-                <code className="bg-slate-200/60 dark:bg-white/10 px-1 rounded">https://dood.to</code>).
+                <code className="px-1 rounded" style={{ background: 'var(--bg)', color: 'var(--cyan)' }}>
+                  https://vidara.so
+                </code>
+                ,{' '}
+                <code className="px-1 rounded" style={{ background: 'var(--bg)', color: 'var(--cyan)' }}>
+                  https://voe.sx
+                </code>
+                ,{' '}
+                <code className="px-1 rounded" style={{ background: 'var(--bg)', color: 'var(--cyan)' }}>
+                  https://dood.to
+                </code>
+                ).
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
                   value={domainHostType}
                   onChange={(e) => setDomainHostType(e.target.value)}
-                  className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 >
                   <option value="vidara">Vidara</option>
                   <option value="byse">Byse</option>
@@ -572,7 +654,8 @@ export default function ApiManagerPage() {
                   value={domainInput}
                   onChange={(e) => setDomainInput(e.target.value)}
                   placeholder={HOST_PRESETS[domainHostType]?.defaultDomain || 'https://...'}
-                  className="sm:col-span-2 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 font-mono outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="sm:col-span-2 rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
               </div>
 
@@ -584,7 +667,8 @@ export default function ApiManagerPage() {
                     value={customDomainHostType}
                     onChange={(e) => setCustomDomainHostType(e.target.value)}
                     placeholder="Custom Host Key / Slug (e.g. filemoon)"
-                    className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                    className="w-full rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                    style={inputStyle}
                   />
                 </div>
               )}
@@ -592,16 +676,23 @@ export default function ApiManagerPage() {
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[11px] font-bold transition cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                Add & Set Active
+                Add &amp; Set Active
               </button>
             </form>
 
             {/* Saved Domains List */}
             {filteredDomains.length === 0 ? (
-              <div className="text-center py-12 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl text-xs text-slate-400 dark:text-zinc-500">
+              <div
+                className="text-center py-12 rounded-2xl text-xs"
+                style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+              >
                 No custom embed domains added yet (defaults: vidara.so, byse.sx, lulustream.com, voe.sx, dood.to).
               </div>
             ) : (
@@ -609,14 +700,22 @@ export default function ApiManagerPage() {
                 {filteredDomains.map((dom) => (
                   <div
                     key={dom.id}
-                    className="bg-white dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl p-3.5 flex items-center justify-between gap-3"
+                    className="rounded-xl p-3.5 flex items-center justify-between gap-3 transition hover:border-[var(--cyan)]"
+                    style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-white/10">
+                        <span
+                          className="font-orbitron text-[9px] font-bold uppercase px-2 py-0.5 rounded"
+                          style={{
+                            background: 'var(--bg)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--cyan)',
+                          }}
+                        >
                           {dom.host_type}
                         </span>
-                        <span className="text-xs sm:text-sm font-mono font-semibold text-slate-900 dark:text-white truncate">
+                        <span className="text-xs sm:text-sm font-mono font-semibold truncate" style={{ color: 'var(--ink)' }}>
                           {dom.domain}
                         </span>
                       </div>
@@ -626,11 +725,20 @@ export default function ApiManagerPage() {
                       <button
                         type="button"
                         onClick={() => handleActivateDomain(dom)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer"
+                        style={
                           dom.is_active
-                            ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-slate-50 dark:bg-[#161D2C] border-slate-200 dark:border-white/10 text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
-                        }`}
+                            ? {
+                                background: 'rgba(16, 185, 129, 0.14)',
+                                borderColor: 'rgba(16, 185, 129, 0.45)',
+                                color: '#6ee7b7',
+                              }
+                            : {
+                                background: 'var(--bg)',
+                                borderColor: 'var(--line)',
+                                color: 'var(--sub)',
+                              }
+                        }
                       >
                         {dom.is_active ? (
                           <CheckCircle2 className="w-3.5 h-3.5" />
@@ -643,7 +751,12 @@ export default function ApiManagerPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteDomain(dom.id)}
-                        className="p-2 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/30 transition cursor-pointer"
+                        className="p-2 rounded-lg transition cursor-pointer"
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.16)',
+                          border: '1px solid rgba(239, 68, 68, 0.45)',
+                          color: '#fca5a5',
+                        }}
                         title="Delete Domain"
                       >
                         <Trash2 className="w-4 h-4" />

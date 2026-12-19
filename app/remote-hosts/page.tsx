@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react'
 import TopBar from '@/app/components/TopBar'
 import Sidebar from '@/app/components/Sidebar'
 import {
-  HardDrive,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -376,6 +375,12 @@ export default function RemoteHostsPage() {
       ? 'Root'
       : treeFolders.find((f) => f.fld_id === currentFldId)?.name || 'Folder'
 
+  const inputStyle = {
+    background: 'var(--bg)',
+    border: '1px solid var(--line)',
+    color: 'var(--ink)',
+  }
+
   const renderTreeNodes = (parentId: string, depth = 0): React.ReactNode => {
     const children = treeFolders
       .filter((fl) => String(fl.parent_id || '0') === String(parentId))
@@ -393,19 +398,20 @@ export default function RemoteHostsPage() {
       return (
         <div key={fl.fld_id}>
           <div
-            style={{ paddingLeft: `${depth * 14 + 6}px` }}
-            className={`group flex items-center justify-between gap-1.5 pr-1.5 py-1 rounded-lg text-[11.5px] transition ${
-              isSelected
-                ? 'bg-[#EE6C4D]/15 text-[#EE6C4D] font-bold'
-                : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/5'
-            }`}
+            style={{
+              paddingLeft: `${depth * 14 + 6}px`,
+              background: isSelected ? 'rgba(61, 243, 255, 0.14)' : 'transparent',
+              color: isSelected ? 'var(--cyan)' : 'var(--ink)',
+            }}
+            className="group flex items-center justify-between gap-1.5 pr-1.5 py-1 rounded-lg text-[11.5px] transition hover:bg-white/5"
           >
             <div className="flex items-center gap-1 min-w-0 flex-1">
               {hasChildren ? (
                 <button
                   type="button"
                   onClick={() => toggleExpandFolder(fl.fld_id)}
-                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer shrink-0"
+                  className="p-0.5 cursor-pointer shrink-0 hover:text-[var(--cyan)]"
+                  style={{ color: 'var(--sub)' }}
                 >
                   {isExpanded ? (
                     <ChevronDown className="w-3 h-3" />
@@ -423,11 +429,11 @@ export default function RemoteHostsPage() {
                 className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer py-0.5"
               >
                 {isSelected ? (
-                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--pink)' }} />
                 ) : (
-                  <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
                 )}
-                <span className="truncate">{fl.name}</span>
+                <span className={`truncate ${isSelected ? 'font-bold' : ''}`}>{fl.name}</span>
               </button>
             </div>
 
@@ -438,7 +444,8 @@ export default function RemoteHostsPage() {
                   setEditFolderTarget(fl)
                   setEditFolderName(fl.name)
                 }}
-                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="p-1 rounded hover:text-[var(--cyan)] cursor-pointer"
+                style={{ color: 'var(--sub)' }}
                 title="Rename Folder"
               >
                 <Edit3 className="w-3 h-3" />
@@ -446,7 +453,8 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => handleDeleteFolder(fl)}
-                className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-500/20 text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                className="p-1 rounded hover:text-[var(--pink)] cursor-pointer"
+                style={{ color: 'var(--sub)' }}
                 title="Delete Folder"
               >
                 <Trash2 className="w-3 h-3" />
@@ -461,7 +469,7 @@ export default function RemoteHostsPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-20 transition-colors">
+    <div className="min-h-screen flex flex-col pb-24">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -470,63 +478,77 @@ export default function RemoteHostsPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
+      <div className="hero">
+        <div className="eyebrow">// HOST STORAGE</div>
+        <h1>Remote Hosts Manager</h1>
+        <p>Edit, rename, move, or delete folders &amp; files on Vidara, Byse &amp; LuluStream.</p>
+        <div className="grid-floor" />
+      </div>
+
       <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
-        {/* Header & Host Switcher */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <HardDrive className="w-5 h-5 text-[#EE6C4D]" />
-              Remote Hosts Manager
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Edit, rename, move, or delete folders & files on Vidara, Byse & LuluStream
-            </p>
+        {/* Host Switcher */}
+        {hostApis.length > 0 && (
+          <div className="flex items-center justify-end gap-2 mb-3">
+            <select
+              value={selectedApiId}
+              onChange={(e) => {
+                setSelectedApiId(e.target.value)
+                setCurrentFldId('0')
+                setTreeFolders([])
+                setPage(1)
+              }}
+              className="rounded-xl px-3 py-1.5 text-xs font-bold outline-none focus:border-[var(--cyan)]"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+              }}
+            >
+              {hostApis.map((api) => (
+                <option key={api.id} value={api.id}>
+                  {api.label} ({api.host_type})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => loadDirectory(selectedApiId, currentFldId, page)}
+              className="p-2 rounded-xl cursor-pointer hover:border-[var(--cyan)]"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--cyan)',
+              }}
+              title="Refresh"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
-
-          {hostApis.length > 0 && (
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedApiId}
-                onChange={(e) => {
-                  setSelectedApiId(e.target.value)
-                  setCurrentFldId('0')
-                  setTreeFolders([])
-                  setPage(1)
-                }}
-                className="bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
-              >
-                {hostApis.map((api) => (
-                  <option key={api.id} value={api.id}>
-                    {api.label} ({api.host_type})
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() => loadDirectory(selectedApiId, currentFldId, page)}
-                className="p-2 rounded-xl bg-slate-100 dark:bg-[#121826] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
-                title="Refresh"
-              >
-                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          )}
-        </div>
+        )}
 
         {statusMsg && (
           <div
-            className={`mb-3 p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+            className="mb-3 p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between"
+            style={
               statusMsg.type === 'ok'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-            }`}
+                ? {
+                    background: 'rgba(16, 185, 129, 0.14)',
+                    borderColor: 'rgba(16, 185, 129, 0.45)',
+                    color: '#6ee7b7',
+                  }
+                : {
+                    background: 'rgba(255, 62, 200, 0.14)',
+                    borderColor: 'var(--pink)',
+                    color: 'var(--pink)',
+                  }
+            }
           >
             <span>{statusMsg.text}</span>
             <button
               type="button"
               onClick={() => setStatusMsg(null)}
-              className="opacity-60 hover:opacity-100 cursor-pointer"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -534,7 +556,10 @@ export default function RemoteHostsPage() {
         )}
 
         {hostApis.length === 0 ? (
-          <div className="p-8 rounded-2xl border border-dashed border-slate-200 dark:border-white/15 text-center text-xs text-slate-500 dark:text-zinc-400">
+          <div
+            className="p-8 rounded-2xl text-center text-xs"
+            style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+          >
             No active Vidara / Byse / LuluStream APIs found. Add them in <strong>API Credentials</strong> first!
           </div>
         ) : (
@@ -546,7 +571,12 @@ export default function RemoteHostsPage() {
                   <button
                     type="button"
                     onClick={() => selectFolder('0')}
-                    className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                    className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)]"
+                    style={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--ink)',
+                    }}
                     title="Back to Root"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
@@ -555,9 +585,14 @@ export default function RemoteHostsPage() {
                 <button
                   type="button"
                   onClick={() => setShowFolderTree((p) => !p)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-800 dark:text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer hover:border-[var(--cyan)]"
+                  style={{
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--ink)',
+                  }}
                 >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D]" />
+                  <FolderOpen className="w-3.5 h-3.5" style={{ color: 'var(--pink)' }} />
                   <span>{activeFolderName}</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform ${
@@ -571,22 +606,32 @@ export default function RemoteHostsPage() {
                 <button
                   type="button"
                   onClick={() => setNewFolderOpen(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer hover:border-[var(--cyan)]"
+                  style={{
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--ink)',
+                  }}
                 >
-                  <FolderPlus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <FolderPlus className="w-3.5 h-3.5" style={{ color: 'var(--cyan)' }} />
                   New
                 </button>
 
                 <button
                   type="button"
                   onClick={toggleSelectAll}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer hover:border-[var(--cyan)]"
+                  style={{
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--ink)',
+                  }}
                 >
                   {filteredFiles.length > 0 &&
                   filteredFiles.every((f) => selectedCodes.includes(f.filecode)) ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-[#EE6C4D]" />
+                    <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--pink)' }} />
                   ) : (
-                    <Square className="w-3.5 h-3.5" />
+                    <Square className="w-3.5 h-3.5" style={{ color: 'var(--sub)' }} />
                   )}
                   Select All
                 </button>
@@ -595,17 +640,28 @@ export default function RemoteHostsPage() {
 
             {/* Compact Collapsible Folder Tree */}
             {showFolderTree && (
-              <div className="bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl p-2 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
+              <div
+                className="rounded-xl p-2 max-h-48 overflow-y-auto modern-scroll space-y-0.5"
+                style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+              >
                 <button
                   type="button"
                   onClick={() => selectFolder('0')}
-                  className={`w-full flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] text-left transition cursor-pointer ${
+                  className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] text-left transition cursor-pointer"
+                  style={
                     currentFldId === '0'
-                      ? 'bg-[#EE6C4D]/15 text-[#EE6C4D] font-bold'
-                      : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/5'
-                  }`}
+                      ? {
+                          background: 'rgba(61, 243, 255, 0.14)',
+                          color: 'var(--cyan)',
+                          fontWeight: 700,
+                        }
+                      : { color: 'var(--ink)' }
+                  }
                 >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#EE6C4D] shrink-0" />
+                  <FolderOpen
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: currentFldId === '0' ? 'var(--pink)' : 'var(--cyan)' }}
+                  />
                   <span>Root ({treeFolders.length} folders)</span>
                 </button>
 
@@ -617,13 +673,22 @@ export default function RemoteHostsPage() {
             {loading ? (
               <div className="video-grid-4">
                 {[...Array(8)].map((_, i) => (
-                  <div key={i} className="aspect-video rounded-md bg-slate-100 dark:bg-[#161920] animate-pulse" />
+                  <div key={i} className="video-card animate-pulse">
+                    <div className="video-thumb" />
+                    <div className="video-meta">
+                      <div className="h-3 rounded w-3/4 mb-1.5" style={{ background: 'var(--line)' }} />
+                      <div className="h-2.5 rounded w-1/2" style={{ background: 'var(--line)' }} />
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : filteredFiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-14 text-slate-400 dark:text-zinc-500 border border-dashed border-slate-200 dark:border-white/15 rounded-2xl">
-                <SearchX className="w-9 h-9 mb-2 opacity-60" />
-                <p className="text-xs font-semibold text-slate-600 dark:text-zinc-300">
+              <div
+                className="flex flex-col items-center justify-center py-14 rounded-2xl"
+                style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+              >
+                <SearchX className="w-9 h-9 mb-2 opacity-60" style={{ color: 'var(--cyan)' }} />
+                <p className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
                   No files found in &ldquo;{activeFolderName}&rdquo;.
                 </p>
               </div>
@@ -635,24 +700,21 @@ export default function RemoteHostsPage() {
                   return (
                     <div
                       key={file.filecode}
-                      className={`group flex flex-col rounded-md border transition bg-white dark:bg-[#121826] overflow-hidden ${
-                        selected
-                          ? 'border-[#EE6C4D] ring-2 ring-[#EE6C4D]/30'
-                          : 'border-slate-200 dark:border-white/10'
-                      }`}
+                      className={`group video-card ${selected ? 'video-card-selected' : ''}`}
                     >
                       <div
                         onClick={() => toggleSelect(file.filecode)}
-                        className="video-thumb !rounded-none cursor-pointer"
+                        className="video-thumb cursor-pointer"
                       >
                         {file.thumbnail ? (
                           <img
                             src={file.thumbnail}
                             alt={file.title}
                             className="video-thumb-img"
+                            loading="lazy"
                           />
                         ) : (
-                          <div className="w-full h-full bg-slate-200 dark:bg-[#161920]" />
+                          <div className="w-full h-full" style={{ background: 'var(--bg2)' }} />
                         )}
 
                         <div
@@ -666,23 +728,31 @@ export default function RemoteHostsPage() {
                         <span className="video-duration">{file.duration}</span>
                       </div>
 
-                      <div className="p-2 flex-1 flex flex-col justify-between gap-2 min-w-0">
+                      <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 min-w-0">
                         <div className="min-w-0">
                           <p className="video-title">{file.title}</p>
                           <p className="video-subtext font-mono truncate">
-                            {file.filecode} • {file.views.toLocaleString()} views
+                            {file.filecode} · {file.views.toLocaleString()} views
                           </p>
                         </div>
 
                         {/* Single-Item Host Controls */}
-                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-white/10 gap-1">
+                        <div
+                          className="flex items-center justify-between pt-2 gap-1"
+                          style={{ borderTop: '1px solid var(--line)' }}
+                        >
                           <button
                             type="button"
                             onClick={() => {
                               setEditTarget(file)
                               setEditTitleInput(file.title)
                             }}
-                            className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                            className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)] hover:text-[var(--cyan)]"
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }}
                             title="Rename / Edit"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -694,7 +764,12 @@ export default function RemoteHostsPage() {
                               setMoveTargets([file.filecode])
                               setMoveModalOpen(true)
                             }}
-                            className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                            className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)] hover:text-[var(--cyan)]"
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }}
                             title="Move to Folder"
                           >
                             <FolderInput className="w-3.5 h-3.5" />
@@ -707,11 +782,16 @@ export default function RemoteHostsPage() {
                               setCopiedCode(file.filecode)
                               setTimeout(() => setCopiedCode(null), 1500)
                             }}
-                            className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                            className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)] hover:text-[var(--cyan)]"
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }}
                             title="Copy Embed URL"
                           >
                             {copiedCode === file.filecode ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -721,7 +801,12 @@ export default function RemoteHostsPage() {
                             href={file.embed_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="p-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-200"
+                            className="p-1.5 rounded-lg hover:border-[var(--cyan)] hover:text-[var(--cyan)]"
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }}
                             title="Open Embed"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -730,7 +815,12 @@ export default function RemoteHostsPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteFiles([file.filecode])}
-                            className="p-1.5 rounded-md bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-600 dark:text-red-400 cursor-pointer"
+                            className="p-1.5 rounded-lg cursor-pointer"
+                            style={{
+                              background: 'rgba(239, 68, 68, 0.16)',
+                              border: '1px solid rgba(239, 68, 68, 0.45)',
+                              color: '#fca5a5',
+                            }}
                             title="Delete from Host"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -744,25 +834,23 @@ export default function RemoteHostsPage() {
             )}
 
             {/* Pagination */}
-            <div className="flex justify-center items-center gap-3 pt-4">
+            <div className="pagination pt-4">
               <button
                 type="button"
                 disabled={page <= 1 || loading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161920] hover:bg-slate-200 dark:hover:bg-white/10 disabled:opacity-40 text-xs font-semibold text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 cursor-pointer"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-3.5 h-3.5 mr-1" />
                 Previous
               </button>
-              <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">Page {page}</span>
+              <span className="pg active">Page {page}</span>
               <button
                 type="button"
                 disabled={files.length < 100 || loading}
                 onClick={() => setPage((p) => p + 1)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161920] hover:bg-slate-200 dark:hover:bg-white/10 disabled:opacity-40 text-xs font-semibold text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 cursor-pointer"
               >
                 Next Page
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 ml-1" />
               </button>
             </div>
           </div>
@@ -772,15 +860,29 @@ export default function RemoteHostsPage() {
       {/* FLOATING BULK ACTION BAR FOR REMOTE HOST */}
       {selectedCodes.length > 0 && (
         <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center">
-          <div className="bg-[#182238] dark:bg-[#121826] border border-transparent dark:border-white/15 text-white rounded-2xl shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3 max-w-md w-full">
+          <div
+            className="rounded-2xl shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3 max-w-md w-full backdrop-blur-md"
+            style={{
+              background: 'rgba(23, 10, 62, 0.94)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.2)',
+            }}
+          >
             <div className="flex items-center gap-2">
-              <span className="bg-[#EE6C4D] text-white text-xs font-extrabold px-2 py-0.5 rounded-md">
+              <span
+                className="font-orbitron text-xs font-extrabold px-2 py-0.5 rounded-md"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
+              >
                 {selectedCodes.length}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedCodes([])}
-                className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+                className="text-[11px] hover:text-[var(--cyan)] underline cursor-pointer"
+                style={{ color: 'var(--sub)' }}
               >
                 Clear
               </button>
@@ -793,7 +895,12 @@ export default function RemoteHostsPage() {
                   setMoveTargets(selectedCodes)
                   setMoveModalOpen(true)
                 }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:border-[var(--cyan)]"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--cyan)',
+                }}
               >
                 <FolderInput className="w-3.5 h-3.5" />
                 Move
@@ -801,7 +908,7 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => handleDeleteFiles(selectedCodes)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Delete
@@ -813,24 +920,37 @@ export default function RemoteHostsPage() {
 
       {/* RENAME FILE MODAL */}
       {editTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+        >
           <form
             onSubmit={handleRenameSubmit}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            className="rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Rename Remote Video</h3>
+            <div
+              className="flex items-center justify-between pb-2.5"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <h3 className="font-orbitron text-xs font-bold" style={{ color: 'var(--cyan)' }}>
+                // Rename Remote Video
+              </h3>
               <button
                 type="button"
                 onClick={() => setEditTarget(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 New Title
               </label>
               <input
@@ -838,7 +958,8 @@ export default function RemoteHostsPage() {
                 required
                 value={editTitleInput}
                 onChange={(e) => setEditTitleInput(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238]"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
@@ -846,14 +967,23 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => setEditTarget(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 py-2 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save Title
@@ -865,24 +995,37 @@ export default function RemoteHostsPage() {
 
       {/* RENAME FOLDER MODAL */}
       {editFolderTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+        >
           <form
             onSubmit={handleRenameFolderSubmit}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            className="rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Rename Folder</h3>
+            <div
+              className="flex items-center justify-between pb-2.5"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <h3 className="font-orbitron text-xs font-bold" style={{ color: 'var(--cyan)' }}>
+                // Rename Folder
+              </h3>
               <button
                 type="button"
                 onClick={() => setEditFolderTarget(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Folder Name
               </label>
               <input
@@ -891,7 +1034,8 @@ export default function RemoteHostsPage() {
                 autoFocus
                 value={editFolderName}
                 onChange={(e) => setEditFolderName(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238]"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
@@ -899,14 +1043,23 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => setEditFolderTarget(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 py-2 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save Name
@@ -918,29 +1071,42 @@ export default function RemoteHostsPage() {
 
       {/* NEW FOLDER MODAL */}
       {newFolderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+        >
           <form
             onSubmit={handleCreateFolder}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            className="rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
+            <div
+              className="flex items-center justify-between pb-2.5"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create New Folder</h3>
-                <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+                <h3 className="font-orbitron text-xs font-bold" style={{ color: 'var(--cyan)' }}>
+                  // Create New Folder
+                </h3>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
                   Inside: {activeFolderName}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setNewFolderOpen(false)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Folder Name
               </label>
               <input
@@ -950,7 +1116,8 @@ export default function RemoteHostsPage() {
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder="e.g. Asian Pack 2026"
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238]"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
@@ -958,14 +1125,23 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => setNewFolderOpen(false)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 py-2 rounded-xl bg-[#EE6C4D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Create
@@ -977,32 +1153,44 @@ export default function RemoteHostsPage() {
 
       {/* MOVE TO FOLDER MODAL */}
       {moveModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+        >
           <form
             onSubmit={handleMoveSubmit}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            className="rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Move {moveTargets.length} File(s)
+            <div
+              className="flex items-center justify-between pb-2.5"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <h3 className="font-orbitron text-xs font-bold" style={{ color: 'var(--cyan)' }}>
+                // Move {moveTargets.length} File(s)
               </h3>
               <button
                 type="button"
                 onClick={() => setMoveModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Destination Folder
               </label>
               <select
                 value={targetMoveFldId}
                 onChange={(e) => setTargetMoveFldId(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
+                className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none"
+                style={inputStyle}
               >
                 <option value="0">Root Folder</option>
                 {treeFolders.map((fl) => (
@@ -1017,14 +1205,23 @@ export default function RemoteHostsPage() {
               <button
                 type="button"
                 onClick={() => setMoveModalOpen(false)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 py-2 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Move Now

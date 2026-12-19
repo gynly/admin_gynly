@@ -57,44 +57,44 @@ interface PendingRunnerJob {
   latestVideoUrl: string
 }
 
-const KNOWN_HOST_STYLES: Record<string, { short: string; badgeCls: string; accentBorder: string }> = {
+const KNOWN_HOST_STYLES: Record<string, { short: string; badgeCls: string; accentColor: string }> = {
   vidara: {
     short: 'Vd',
     badgeCls: 'bg-[#F97316] text-white',
-    accentBorder: 'border-[#F97316]/50',
+    accentColor: 'rgba(249, 115, 22, 0.55)',
   },
   byse: {
     short: 'By',
     badgeCls: 'bg-[#3B82F6] text-white',
-    accentBorder: 'border-[#3B82F6]/50',
+    accentColor: 'rgba(59, 130, 246, 0.55)',
   },
   voe: {
     short: 'Vo',
-    badgeCls: 'bg-[#06B6D4] text-white',
-    accentBorder: 'border-[#06B6D4]/50',
+    badgeCls: 'bg-[#06B6D4] text-slate-950',
+    accentColor: 'rgba(61, 243, 255, 0.55)',
   },
   filehost: {
     short: 'Fh',
-    badgeCls: 'bg-[#10B981] text-white',
-    accentBorder: 'border-[#10B981]/50',
+    badgeCls: 'bg-[#10B981] text-slate-950',
+    accentColor: 'rgba(16, 185, 129, 0.55)',
   },
   dood: {
     short: 'Dd',
     badgeCls: 'bg-[#EAB308] text-slate-950',
-    accentBorder: 'border-[#EAB308]/50',
+    accentColor: 'rgba(234, 179, 8, 0.55)',
   },
   lulu: {
     short: 'Lu',
     badgeCls: 'bg-[#EC4899] text-white',
-    accentBorder: 'border-[#EC4899]/50',
+    accentColor: 'rgba(255, 62, 200, 0.55)',
   },
 }
 
 const FALLBACK_PALETTE = [
-  { badgeCls: 'bg-violet-600 text-white', accentBorder: 'border-violet-500/50' },
-  { badgeCls: 'bg-rose-600 text-white', accentBorder: 'border-rose-500/50' },
-  { badgeCls: 'bg-teal-600 text-white', accentBorder: 'border-teal-500/50' },
-  { badgeCls: 'bg-indigo-600 text-white', accentBorder: 'border-indigo-500/50' },
+  { badgeCls: 'bg-violet-600 text-white', accentColor: 'rgba(139, 92, 246, 0.55)' },
+  { badgeCls: 'bg-rose-600 text-white', accentColor: 'rgba(244, 63, 94, 0.55)' },
+  { badgeCls: 'bg-teal-500 text-slate-950', accentColor: 'rgba(20, 184, 166, 0.55)' },
+  { badgeCls: 'bg-indigo-600 text-white', accentColor: 'rgba(99, 102, 241, 0.55)' },
 ]
 
 function getHostVisual(hostType: string) {
@@ -109,7 +109,7 @@ function getHostVisual(hostType: string) {
   return {
     short: clean.slice(0, 2).toUpperCase(),
     badgeCls: palette.badgeCls,
-    accentBorder: palette.accentBorder,
+    accentColor: palette.accentColor,
   }
 }
 
@@ -836,7 +836,7 @@ export default function ReconcilePage() {
   )
 
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-28 transition-colors">
+    <div className="min-h-screen flex flex-col pb-32">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -845,43 +845,56 @@ export default function ReconcilePage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 mb-4">
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <RefreshCw className="w-5 h-5 text-[#EE6C4D]" />
-              Reconcile Hosts
-            </h1>
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
-              Bulk Remote Upload + Parallel GitHub Runner Relay across {videos.length} published videos
-            </p>
-          </div>
+      <div className="hero">
+        <div className="eyebrow">// HOST SYNC &amp; BACKUP</div>
+        <h1>Reconcile Hosts</h1>
+        <p>
+          Bulk Remote Upload + Parallel GitHub Runner Relay across {videos.length} published videos.
+        </p>
+        <div className="grid-floor" />
+      </div>
 
+      <main className="max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
+        {/* Re-scan Button Row */}
+        <div className="flex items-center justify-end mb-4">
           <button
             type="button"
             disabled={loading || scanning || isReconciling}
             onClick={() => runFullScan(videos, true, activeHosts)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 hover:border-[var(--cyan)]"
+            style={{
+              background: 'var(--card)',
+              border: '1px solid var(--line)',
+              color: 'var(--ink)',
+            }}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin text-[#EE6C4D]' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`}
+              style={{ color: scanning ? 'var(--cyan)' : 'var(--ink)' }}
+            />
             {scanning ? `${scanProgress.done}/${scanProgress.total}` : 'Re-scan'}
           </button>
         </div>
 
         {/* Scan Progress Bar */}
         {scanning && scanProgress.total > 0 && (
-          <div className="mb-4 p-2.5 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+          <div
+            className="mb-4 p-3 rounded-xl space-y-1.5"
+            style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold" style={{ color: 'var(--ink)' }}>
               <span>Scanning published videos across hosts...</span>
-              <span>
+              <span style={{ color: 'var(--cyan)' }}>
                 {scanProgress.done} / {scanProgress.total}
               </span>
             </div>
-            <div className="w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg)' }}>
               <div
-                className="h-full bg-[#EE6C4D] transition-all duration-300"
-                style={{ width: `${Math.round((scanProgress.done / scanProgress.total) * 100)}%` }}
+                className="h-full transition-all duration-300"
+                style={{
+                  width: `${Math.round((scanProgress.done / scanProgress.total) * 100)}%`,
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                }}
               />
             </div>
           </div>
@@ -897,11 +910,20 @@ export default function ReconcilePage() {
               <div
                 key={stat.hostType}
                 onClick={() => toggleTargetHost(stat.hostType)}
-                className={`p-3 rounded-xl border transition cursor-pointer select-none ${
+                className="p-3 rounded-xl transition cursor-pointer select-none"
+                style={
                   isSelectedTarget
-                    ? `bg-white dark:bg-[#121826] ${vis.accentBorder} shadow-xs`
-                    : 'bg-slate-50/70 dark:bg-[#0D1119] border-slate-200 dark:border-white/10 opacity-60'
-                }`}
+                    ? {
+                        background: 'var(--card)',
+                        border: `1px solid ${vis.accentColor}`,
+                        boxShadow: '0 0 14px rgba(61, 243, 255, 0.08)',
+                      }
+                    : {
+                        background: 'var(--bg2)',
+                        border: '1px solid var(--line)',
+                        opacity: 0.55,
+                      }
+                }
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -910,32 +932,48 @@ export default function ReconcilePage() {
                     >
                       {vis.short}
                     </span>
-                    <span className="text-xs font-extrabold uppercase text-slate-900 dark:text-white truncate">
+                    <span
+                      className="font-orbitron text-[11px] font-extrabold uppercase truncate"
+                      style={{ color: 'var(--ink)' }}
+                    >
                       {stat.hostType}
                     </span>
                   </div>
 
                   <span
-                    className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    className="w-4 h-4 rounded flex items-center justify-center border shrink-0"
+                    style={
                       isSelectedTarget
-                        ? 'bg-[#EE6C4D] border-[#EE6C4D] text-white'
-                        : 'border-slate-300 dark:border-white/20 text-transparent'
-                    }`}
+                        ? {
+                            background: 'var(--pink)',
+                            borderColor: 'var(--pink)',
+                            color: '#0d0221',
+                          }
+                        : {
+                            borderColor: 'var(--line)',
+                            color: 'transparent',
+                          }
+                    }
                   >
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
                   </span>
                 </div>
 
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
+                  <span className="font-orbitron text-xl font-extrabold tabular-nums" style={{ color: 'var(--ink)' }}>
                     {stat.liveCount}
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  <span className="text-[11px]" style={{ color: 'var(--sub)' }}>
                     live videos
                   </span>
                 </div>
 
-                <p className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400 mt-1">
+                <p
+                  className="text-[10.5px] font-medium mt-1"
+                  style={{
+                    color: stat.missingRecoverableCount > 0 ? '#fcd34d' : 'var(--cyan)',
+                  }}
+                >
                   {stat.missingRecoverableCount > 0
                     ? `${stat.missingRecoverableCount} missing / dead`
                     : 'All recoverable synced'}
@@ -947,46 +985,60 @@ export default function ReconcilePage() {
           {/* Prepared Slot: Add New Host directly from API Credentials */}
           <Link
             href="/api-manager"
-            className="p-3 rounded-xl border border-dashed border-slate-300 dark:border-white/20 bg-slate-50/50 dark:bg-[#121826]/40 hover:border-[#EE6C4D] hover:bg-slate-100/60 dark:hover:bg-[#121826] transition flex flex-col items-center justify-center text-center gap-1 min-h-[104px] no-underline"
+            className="p-3 rounded-xl transition flex flex-col items-center justify-center text-center gap-1 min-h-[104px] no-underline hover:border-[var(--cyan)]"
+            style={{
+              border: '1px dashed var(--line)',
+              background: 'rgba(28, 15, 74, 0.45)',
+            }}
           >
-            <div className="w-7 h-7 rounded-full bg-slate-200/80 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 flex items-center justify-center">
+            <div
+              className="w-7 h-7 rounded-full flex items-center justify-center"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--cyan)',
+              }}
+            >
               <Plus className="w-4 h-4" />
             </div>
-            <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
+            <span className="text-xs font-bold" style={{ color: 'var(--ink)' }}>
               Add Host Slot
             </span>
-            <span className="text-[10px] text-slate-400 dark:text-zinc-500">
+            <span className="text-[10px]" style={{ color: 'var(--sub)' }}>
               Auto-appears here
             </span>
           </Link>
         </div>
 
         {/* Summary Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 mb-4 text-[11px]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-zinc-300 font-medium">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl mb-4 text-[11px]"
+          style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium" style={{ color: 'var(--sub)' }}>
             <span>
-              Published: <strong className="text-slate-900 dark:text-white">{videos.length}</strong>
+              Published: <strong style={{ color: 'var(--ink)' }}>{videos.length}</strong>
             </span>
-            <span>•</span>
+            <span>·</span>
             <span>
               To Reconcile:{' '}
-              <strong className="text-[#EE6C4D]">
+              <strong style={{ color: 'var(--cyan)' }}>
                 {filteredQueue.length} video{filteredQueue.length === 1 ? '' : 's'}
               </strong>{' '}
               ({totalPendingUploads} host uploads)
             </span>
             {unverifiedCount > 0 && (
               <>
-                <span>•</span>
-                <span className="text-amber-600 dark:text-amber-400">
+                <span>·</span>
+                <span className="text-amber-300">
                   {unverifiedCount} unverified (Re-scan)
                 </span>
               </>
             )}
             {unrecoverableCount > 0 && (
               <>
-                <span>•</span>
-                <span className="text-red-600 dark:text-red-400 inline-flex items-center gap-1">
+                <span>·</span>
+                <span className="inline-flex items-center gap-1" style={{ color: 'var(--pink)' }}>
                   <AlertTriangle className="w-3 h-3" />
                   {unrecoverableCount} dead on all hosts
                 </span>
@@ -995,16 +1047,24 @@ export default function ReconcilePage() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="text-slate-400 dark:text-zinc-500">Mode:</span>
+            <span style={{ color: 'var(--sub)' }}>Mode:</span>
             <button
               type="button"
               disabled={isReconciling}
               onClick={() => setDispatchMode('bulk')}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold cursor-pointer ${
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold cursor-pointer"
+              style={
                 dispatchMode === 'bulk'
-                  ? 'bg-[#EE6C4D] text-white'
-                  : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
-              }`}
+                  ? {
+                      background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                      color: '#0d0221',
+                    }
+                  : {
+                      background: 'var(--bg)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
             >
               <Zap className="w-3 h-3" />
               Bulk (All)
@@ -1013,11 +1073,20 @@ export default function ReconcilePage() {
               type="button"
               disabled={isReconciling}
               onClick={() => setDispatchMode(5)}
-              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+              className="px-2 py-0.5 rounded font-bold cursor-pointer"
+              style={
                 dispatchMode === 5
-                  ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
-                  : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
-              }`}
+                  ? {
+                      background: 'rgba(61, 243, 255, 0.2)',
+                      border: '1px solid var(--cyan)',
+                      color: 'var(--cyan)',
+                    }
+                  : {
+                      background: 'var(--bg)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
             >
               5x
             </button>
@@ -1025,11 +1094,20 @@ export default function ReconcilePage() {
               type="button"
               disabled={isReconciling}
               onClick={() => setDispatchMode(2)}
-              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+              className="px-2 py-0.5 rounded font-bold cursor-pointer"
+              style={
                 dispatchMode === 2
-                  ? 'bg-[#182238] dark:bg-[#EE6C4D] text-white'
-                  : 'bg-white dark:bg-[#161D2C] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-white/10'
-              }`}
+                  ? {
+                      background: 'rgba(61, 243, 255, 0.2)',
+                      border: '1px solid var(--cyan)',
+                      color: 'var(--cyan)',
+                    }
+                  : {
+                      background: 'var(--bg)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
             >
               2x
             </button>
@@ -1040,18 +1118,25 @@ export default function ReconcilePage() {
         {loading ? (
           <div className="space-y-2">
             {[...Array(5)].map((_, i) => (
-              <div key={i} className="h-16 rounded-xl bg-slate-100 dark:bg-[#161920] animate-pulse" />
+              <div
+                key={i}
+                className="h-16 rounded-xl animate-pulse"
+                style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+              />
             ))}
           </div>
         ) : filteredQueue.length === 0 ? (
-          <div className="p-10 rounded-2xl border border-dashed border-slate-200 dark:border-white/15 text-center space-y-1.5">
-            <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
-            <p className="text-sm font-bold text-slate-800 dark:text-zinc-200">
+          <div
+            className="p-10 rounded-2xl text-center space-y-1.5"
+            style={{ border: '1px dashed var(--line)', background: 'rgba(28, 15, 74, 0.35)' }}
+          >
+            <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-400" />
+            <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>
               {scanning
                 ? 'Scanning your published videos...'
                 : 'All selected hosts are balanced!'}
             </p>
-            <p className="text-xs text-slate-400 dark:text-zinc-500">
+            <p className="text-xs" style={{ color: 'var(--sub)' }}>
               {scanning
                 ? 'Checking which published videos are missing a host backup.'
                 : 'Every recoverable published video is already live on all selected hosts.'}
@@ -1064,10 +1149,14 @@ export default function ReconcilePage() {
               return (
                 <div
                   key={item.video.id}
-                  className="bg-white dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-xl p-2.5 flex items-center justify-between gap-2.5"
+                  className="rounded-xl p-2.5 flex items-center justify-between gap-2.5 transition hover:border-[var(--cyan)]"
+                  style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <div className="w-16 aspect-video rounded bg-slate-100 dark:bg-[#161920] overflow-hidden shrink-0 flex items-center justify-center">
+                    <div
+                      className="w-16 aspect-video rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+                      style={{ background: 'var(--bg2)', border: '1px solid var(--line)' }}
+                    >
                       {item.video.thumbnail_url ? (
                         <img
                           src={item.video.thumbnail_url}
@@ -1075,20 +1164,20 @@ export default function ReconcilePage() {
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <Film className="w-4 h-4 text-slate-400" />
+                        <Film className="w-4 h-4" style={{ color: 'var(--sub)' }} />
                       )}
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      <p className="text-xs font-semibold truncate" style={{ color: 'var(--ink)' }}>
                         {item.video.title}
                       </p>
                       <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[10px]">
-                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                        <span className="text-emerald-400 font-semibold">
                           From: {item.activeLabels.join(', ')}
                         </span>
-                        <span className="text-slate-400">→</span>
-                        <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                        <span style={{ color: 'var(--sub)' }}>→</span>
+                        <span className="text-amber-300 font-semibold">
                           Needs: {item.missingTargets.map((t) => t.toUpperCase()).join(', ')}
                         </span>
                       </div>
@@ -1096,13 +1185,15 @@ export default function ReconcilePage() {
                       {job && (
                         <div className="flex items-center gap-2 mt-1">
                           <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
-                              job.status === 'done'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : job.status === 'error'
-                                ? 'text-red-600 dark:text-red-400'
-                                : 'text-amber-600 dark:text-amber-400'
-                            }`}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold"
+                            style={{
+                              color:
+                                job.status === 'done'
+                                  ? '#6ee7b7'
+                                  : job.status === 'error'
+                                  ? 'var(--pink)'
+                                  : 'var(--cyan)',
+                            }}
                           >
                             {job.status === 'done' ? (
                               <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -1119,7 +1210,8 @@ export default function ReconcilePage() {
                               href={job.htmlUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-[10px] text-[#EE6C4D] hover:underline inline-flex items-center gap-0.5 shrink-0"
+                              className="text-[10px] hover:underline inline-flex items-center gap-0.5 shrink-0"
+                              style={{ color: 'var(--cyan)' }}
                             >
                               Log <ExternalLink className="w-2.5 h-2.5" />
                             </a>
@@ -1137,10 +1229,18 @@ export default function ReconcilePage() {
 
       {/* Bottom Sticky Reconcile Action Bar */}
       <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center">
-        <div className="bg-[#182238] dark:bg-[#121826] border border-transparent dark:border-white/15 text-white rounded-2xl shadow-2xl px-4 py-3 max-w-md w-full space-y-2">
+        <div
+          className="rounded-2xl shadow-2xl px-4 py-3 max-w-md w-full space-y-2 backdrop-blur-md"
+          style={{
+            background: 'rgba(23, 10, 62, 0.94)',
+            border: '1px solid var(--line)',
+            boxShadow: '0 0 28px rgba(61, 243, 255, 0.2)',
+            color: 'var(--ink)',
+          }}
+        >
           {reconcileSummary && (
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
+              <div className="flex items-center justify-between text-[11px] font-semibold" style={{ color: 'var(--sub)' }}>
                 <span>
                   {isDispatching
                     ? 'Dispatching Step 1 & Step 2...'
@@ -1148,19 +1248,20 @@ export default function ReconcilePage() {
                     ? `Tracking ${pendingRunnerCount} active runner job(s)...`
                     : 'Reconcile Run Complete'}
                 </span>
-                <span>
+                <span style={{ color: 'var(--cyan)' }}>
                   {reconcileSummary.done} / {reconcileSummary.total}
                 </span>
               </div>
-              <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg)' }}>
                 <div
-                  className="h-full bg-[#EE6C4D] transition-all duration-500"
+                  className="h-full transition-all duration-500"
                   style={{
                     width: `${
                       reconcileSummary.total > 0
                         ? Math.round((reconcileSummary.done / reconcileSummary.total) * 100)
                         : 0
                     }%`,
+                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
                   }}
                 />
               </div>
@@ -1171,7 +1272,7 @@ export default function ReconcilePage() {
             <button
               type="button"
               onClick={handleStopReconcile}
-              className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+              className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-orbitron text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               {isDispatching ? 'Stop Dispatching Remaining' : 'Stop Live Tracking'}
@@ -1181,7 +1282,11 @@ export default function ReconcilePage() {
               type="button"
               disabled={scanning || filteredQueue.length === 0 || selectedTargetHosts.length === 0}
               onClick={handleStartReconcile}
-              className="w-full py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+              className="w-full py-2.5 rounded-xl hover:brightness-110 disabled:opacity-40 font-orbitron text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+              style={{
+                background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                color: '#0d0221',
+              }}
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               Reconcile Now ({filteredQueue.length} video{filteredQueue.length === 1 ? '' : 's'})

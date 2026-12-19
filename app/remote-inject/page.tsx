@@ -654,8 +654,14 @@ export default function RemoteInjectPage() {
     )
   })
 
+  const inputStyle = {
+    background: 'var(--bg)',
+    border: '1px solid var(--line)',
+    color: 'var(--ink)',
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-16 transition-colors">
+    <div className="min-h-screen flex flex-col pb-16">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -664,20 +670,24 @@ export default function RemoteInjectPage() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
-      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
-        <div className="mb-3">
-          <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-[#EE6C4D]" />
-            Remote Inject to Hosts
-          </h1>
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
-            Supports X.com, Reddit, Bluesky, RedGIFs, Streamable, direct MP4/M3U8 & webpages
-          </p>
-        </div>
+      <div className="hero">
+        <div className="eyebrow">// REMOTE PIPELINE</div>
+        <h1>Remote Inject to Hosts</h1>
+        <p>Supports X.com, Reddit, Bluesky, RedGIFs, Streamable, direct MP4/M3U8 &amp; webpages.</p>
+        <div className="grid-floor" />
+      </div>
 
+      <main className="max-w-4xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
         {(!hasActiveVidaraDom || !hasActiveByseDom) && (
-          <div className="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <div
+            className="mb-3 p-2.5 rounded-xl text-[11px] flex items-start gap-2"
+            style={{
+              background: 'rgba(245, 158, 11, 0.12)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              color: '#fcd34d',
+            }}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
             <div>
               <strong>Rotated Embed Domain Reminder:</strong> Set your active{' '}
               {!hasActiveVidaraDom && 'Vidara'} {!hasActiveVidaraDom && !hasActiveByseDom && '&'}{' '}
@@ -688,18 +698,22 @@ export default function RemoteInjectPage() {
         )}
 
         {hostApis.length === 0 ? (
-          <div className="p-6 rounded-2xl border border-dashed border-slate-200 dark:border-white/15 text-center text-xs text-slate-500 dark:text-zinc-400">
+          <div
+            className="p-6 rounded-2xl text-center text-xs"
+            style={{ border: '1px dashed var(--line)', color: 'var(--sub)' }}
+          >
             No active host APIs found. Add them in <strong>API Credentials</strong> first!
           </div>
         ) : (
           <form
             onSubmit={handleStartInject}
-            className="bg-slate-50 dark:bg-[#121826] border border-slate-200/80 dark:border-white/10 rounded-2xl p-3 sm:p-4 space-y-3 mb-5"
+            className="rounded-2xl p-3.5 sm:p-4 space-y-3.5 mb-5"
+            style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
           >
-            {/* Compact 2-Column 1-Row Target Hosts & Folder Picker */}
+            {/* Compact 2-Column Target Hosts & Folder Picker */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                Target Hosts & Folder
+              <label className="block text-[11px] font-bold mb-1.5" style={{ color: 'var(--ink)' }}>
+                Target Hosts &amp; Folder
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {hostApis.map((api) => {
@@ -716,19 +730,31 @@ export default function RemoteInjectPage() {
                     <div
                       key={api.id}
                       data-folder-dropdown
-                      className={`p-2 rounded-xl border transition relative min-w-0 ${
+                      className="p-2 rounded-xl transition relative min-w-0"
+                      style={
                         isChecked
-                          ? 'bg-white dark:bg-[#0D1119] border-[#182238] dark:border-[#EE6C4D]/60 shadow-xs'
-                          : 'bg-slate-100/60 dark:bg-[#161D2C]/50 border-slate-200 dark:border-white/10 opacity-70'
-                      }`}
+                          ? {
+                              background: 'var(--bg)',
+                              border: '1px solid var(--cyan)',
+                              boxShadow: '0 0 12px rgba(61, 243, 255, 0.12)',
+                            }
+                          : {
+                              background: 'var(--bg2)',
+                              border: '1px solid var(--line)',
+                              opacity: 0.65,
+                            }
+                      }
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-900 dark:text-white min-w-0">
+                        <label
+                          className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold min-w-0"
+                          style={{ color: 'var(--ink)' }}
+                        >
                           <input
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => toggleHostSelect(api.id)}
-                            className="accent-[#EE6C4D] w-3.5 h-3.5 rounded shrink-0"
+                            className="accent-[#3df3ff] w-3.5 h-3.5 rounded shrink-0"
                           />
                           <span className="truncate">{api.label}</span>
                         </label>
@@ -741,16 +767,18 @@ export default function RemoteInjectPage() {
                               setNewFolderName('')
                               setFolderModalApi(api)
                             }}
-                            className="p-1 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-zinc-300 transition cursor-pointer"
+                            className="p-1 rounded-md transition cursor-pointer hover:brightness-125"
+                            style={{ background: 'var(--card)', color: 'var(--pink)' }}
                             title="Create New Folder"
                           >
-                            <FolderPlus className="w-3 h-3 text-[#EE6C4D]" />
+                            <FolderPlus className="w-3 h-3" />
                           </button>
 
                           <button
                             type="button"
                             onClick={() => loadFolders(api.id)}
-                            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                            className="p-1 rounded-md transition cursor-pointer hover:text-[var(--cyan)]"
+                            style={{ color: 'var(--sub)' }}
                             title="Refresh Folders"
                           >
                             <RefreshCw className={`w-3 h-3 ${isFoldersLoading ? 'animate-spin' : ''}`} />
@@ -765,43 +793,57 @@ export default function RemoteInjectPage() {
                             onClick={() =>
                               setOpenDropdownApiId(isDropdownOpen ? null : api.id)
                             }
-                            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-[11px] font-medium text-slate-800 dark:text-zinc-200 transition cursor-pointer"
+                            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer"
+                            style={{
+                              background: 'var(--card)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }}
                           >
                             <span className="flex items-center gap-1.5 truncate">
-                              <Folder className="w-3 h-3 text-amber-500 shrink-0" />
+                              <Folder className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
                               <span className="truncate">{activeFolderName}</span>
                             </span>
                             <ChevronDown
-                              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
                                 isDropdownOpen ? 'rotate-180' : ''
                               }`}
+                              style={{ color: 'var(--sub)' }}
                             />
                           </button>
 
                           {isDropdownOpen && (
-                            <div className="absolute left-0 right-0 min-w-[165px] top-full mt-1 z-30 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-1 max-h-48 overflow-y-auto modern-scroll space-y-0.5">
+                            <div
+                              className="absolute left-0 right-0 min-w-[165px] top-full mt-1 z-30 rounded-xl shadow-2xl p-1 max-h-48 overflow-y-auto modern-scroll space-y-0.5"
+                              style={{
+                                background: 'var(--bg2)',
+                                border: '1px solid var(--line)',
+                                boxShadow: '0 0 24px rgba(61, 243, 255, 0.16)',
+                              }}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
                                   setSelectedFolderByApi((prev) => ({ ...prev, [api.id]: '0' }))
                                   setOpenDropdownApiId(null)
                                 }}
-                                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                                className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer"
+                                style={
                                   activeFldId === '0'
-                                    ? 'bg-[#182238] text-white'
-                                    : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
-                                }`}
+                                    ? { background: 'rgba(61, 243, 255, 0.15)', color: 'var(--cyan)' }
+                                    : { color: 'var(--ink)' }
+                                }
                               >
                                 <span className="flex items-center gap-1.5 truncate">
                                   {activeFldId === '0' ? (
-                                    <FolderOpen className="w-3 h-3 text-[#EE6C4D] shrink-0" />
+                                    <FolderOpen className="w-3 h-3 shrink-0" style={{ color: 'var(--pink)' }} />
                                   ) : (
-                                    <Folder className="w-3 h-3 text-amber-500 shrink-0" />
+                                    <Folder className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
                                   )}
                                   Root
                                 </span>
                                 {activeFldId === '0' && (
-                                  <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />
+                                  <Check className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
                                 )}
                               </button>
 
@@ -818,22 +860,23 @@ export default function RemoteInjectPage() {
                                       }))
                                       setOpenDropdownApiId(null)
                                     }}
-                                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer"
+                                    style={
                                       isActive
-                                        ? 'bg-[#182238] text-white'
-                                        : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
-                                    }`}
+                                        ? { background: 'rgba(61, 243, 255, 0.15)', color: 'var(--cyan)' }
+                                        : { color: 'var(--ink)' }
+                                    }
                                   >
                                     <span className="flex items-center gap-1.5 truncate">
                                       {isActive ? (
-                                        <FolderOpen className="w-3 h-3 text-[#EE6C4D] shrink-0" />
+                                        <FolderOpen className="w-3 h-3 shrink-0" style={{ color: 'var(--pink)' }} />
                                       ) : (
-                                        <Folder className="w-3 h-3 text-amber-500 shrink-0" />
+                                        <Folder className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
                                       )}
                                       <span className="truncate">{fl.name}</span>
                                     </span>
                                     {isActive && (
-                                      <Check className="w-3 h-3 text-[#EE6C4D] shrink-0" />
+                                      <Check className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
                                     )}
                                   </button>
                                 )
@@ -848,32 +891,45 @@ export default function RemoteInjectPage() {
               </div>
             </div>
 
-            {/* Compact Pre-Tagging + Extra Tags (with Dropdown) + Model (with Dropdown) */}
+            {/* Collection Pre-Tagging + Extra Tags + Model */}
             <div className="space-y-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                   Collection (Pre-Tag)
                 </label>
-                <div className="grid grid-cols-2 bg-slate-200/70 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
+                <div
+                  className="grid grid-cols-2 p-1 rounded-xl gap-1"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+                >
                   <button
                     type="button"
                     onClick={() => setTargetSection('gay')}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    className="py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                    style={
                       targetSection === 'gay'
-                        ? 'bg-[#EE6C4D] text-white shadow-sm'
-                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
+                        ? {
+                            background: 'rgba(61, 243, 255, 0.18)',
+                            border: '1px solid var(--cyan)',
+                            color: 'var(--cyan)',
+                          }
+                        : { color: 'var(--sub)' }
+                    }
                   >
                     GAYNly (gay)
                   </button>
                   <button
                     type="button"
                     onClick={() => setTargetSection('straight')}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    className="py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                    style={
                       targetSection === 'straight'
-                        ? 'bg-sky-500 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
+                        ? {
+                            background: 'rgba(255, 62, 200, 0.18)',
+                            border: '1px solid var(--pink)',
+                            color: 'var(--pink)',
+                          }
+                        : { color: 'var(--sub)' }
+                    }
                   >
                     STR8ers (straight)
                   </button>
@@ -883,16 +939,20 @@ export default function RemoteInjectPage() {
               <div className="grid grid-cols-2 gap-2">
                 {/* Extra Tags Input + Dropdown */}
                 <div className="relative" data-tags-dropdown>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                     Extra Tags
                   </label>
-                  <div className="flex items-center bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl focus-within:border-[#182238] dark:focus-within:border-white/30 overflow-hidden">
+                  <div
+                    className="flex items-center rounded-xl overflow-hidden focus-within:border-[var(--cyan)]"
+                    style={inputStyle}
+                  >
                     <input
                       type="text"
                       value={extraTags}
                       onChange={(e) => setExtraTags(e.target.value)}
                       placeholder="asian, bj, hd"
-                      className="w-full min-w-0 bg-transparent px-2.5 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none"
+                      className="w-full min-w-0 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                      style={{ color: 'var(--ink)' }}
                     />
                     <button
                       type="button"
@@ -902,7 +962,11 @@ export default function RemoteInjectPage() {
                       }}
                       title="Select from available tags"
                       aria-label="Select from available tags"
-                      className="px-2 py-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white border-l border-slate-200 dark:border-white/10 shrink-0 cursor-pointer"
+                      className="px-2 py-1.5 shrink-0 cursor-pointer hover:text-[var(--cyan)]"
+                      style={{
+                        borderLeft: '1px solid var(--line)',
+                        color: 'var(--sub)',
+                      }}
                     >
                       <ChevronDown
                         className={`w-3.5 h-3.5 transition-transform duration-200 ${
@@ -913,9 +977,16 @@ export default function RemoteInjectPage() {
                   </div>
 
                   {showTagsDropdown && (
-                    <div className="absolute left-0 min-w-[200px] sm:w-full top-full mt-1 z-30 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-1 max-h-52 overflow-y-auto modern-scroll space-y-0.5">
+                    <div
+                      className="absolute left-0 min-w-[200px] sm:w-full top-full mt-1 z-30 rounded-xl shadow-2xl p-1 max-h-52 overflow-y-auto modern-scroll space-y-0.5"
+                      style={{
+                        background: 'var(--bg2)',
+                        border: '1px solid var(--line)',
+                        boxShadow: '0 0 24px rgba(61, 243, 255, 0.16)',
+                      }}
+                    >
                       {availableTags.length === 0 ? (
-                        <p className="text-[11px] text-slate-400 dark:text-zinc-500 px-2.5 py-2">
+                        <p className="text-[11px] px-2.5 py-2" style={{ color: 'var(--sub)' }}>
                           No existing tags found yet.
                         </p>
                       ) : (
@@ -926,11 +997,16 @@ export default function RemoteInjectPage() {
                               key={tag}
                               type="button"
                               onClick={() => setExtraTags((prev) => toggleTagInCsv(prev, tag))}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
+                              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer"
+                              style={
                                 isSelected
-                                  ? 'bg-[#EE6C4D]/15 text-[#EE6C4D] font-semibold'
-                                  : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
-                              }`}
+                                  ? {
+                                      background: 'rgba(61, 243, 255, 0.15)',
+                                      color: 'var(--cyan)',
+                                      fontWeight: 700,
+                                    }
+                                  : { color: 'var(--ink)' }
+                              }
                             >
                               <span className="truncate">{tag}</span>
                               {isSelected && <Check className="w-3 h-3 shrink-0" />}
@@ -944,16 +1020,20 @@ export default function RemoteInjectPage() {
 
                 {/* Model Input + Dropdown */}
                 <div className="relative" data-model-dropdown>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                     Model
                   </label>
-                  <div className="flex items-center bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl focus-within:border-[#182238] dark:focus-within:border-white/30 overflow-hidden">
+                  <div
+                    className="flex items-center rounded-xl overflow-hidden focus-within:border-[var(--cyan)]"
+                    style={inputStyle}
+                  >
                     <input
                       type="text"
                       value={customModel}
                       onChange={(e) => setCustomModel(e.target.value)}
                       placeholder="Creator name..."
-                      className="w-full min-w-0 bg-transparent px-2.5 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none"
+                      className="w-full min-w-0 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                      style={{ color: 'var(--ink)' }}
                     />
                     <button
                       type="button"
@@ -963,7 +1043,11 @@ export default function RemoteInjectPage() {
                       }}
                       title="Select from available models"
                       aria-label="Select from available models"
-                      className="px-2 py-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white border-l border-slate-200 dark:border-white/10 shrink-0 cursor-pointer"
+                      className="px-2 py-1.5 shrink-0 cursor-pointer hover:text-[var(--cyan)]"
+                      style={{
+                        borderLeft: '1px solid var(--line)',
+                        color: 'var(--sub)',
+                      }}
                     >
                       <ChevronDown
                         className={`w-3.5 h-3.5 transition-transform duration-200 ${
@@ -974,9 +1058,16 @@ export default function RemoteInjectPage() {
                   </div>
 
                   {showModelDropdown && (
-                    <div className="absolute right-0 min-w-[200px] sm:w-full top-full mt-1 z-30 bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-1 max-h-52 overflow-y-auto modern-scroll space-y-0.5">
+                    <div
+                      className="absolute right-0 min-w-[200px] sm:w-full top-full mt-1 z-30 rounded-xl shadow-2xl p-1 max-h-52 overflow-y-auto modern-scroll space-y-0.5"
+                      style={{
+                        background: 'var(--bg2)',
+                        border: '1px solid var(--line)',
+                        boxShadow: '0 0 24px rgba(61, 243, 255, 0.16)',
+                      }}
+                    >
                       {availableModels.length === 0 ? (
-                        <p className="text-[11px] text-slate-400 dark:text-zinc-500 px-2.5 py-2">
+                        <p className="text-[11px] px-2.5 py-2" style={{ color: 'var(--sub)' }}>
                           No saved models found yet.
                         </p>
                       ) : (
@@ -991,11 +1082,16 @@ export default function RemoteInjectPage() {
                                 setCustomModel(isSelected ? '' : mName)
                                 setShowModelDropdown(false)
                               }}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
+                              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer"
+                              style={
                                 isSelected
-                                  ? 'bg-[#800020] text-white font-semibold'
-                                  : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/10'
-                              }`}
+                                  ? {
+                                      background: 'rgba(255, 62, 200, 0.18)',
+                                      color: 'var(--pink)',
+                                      fontWeight: 700,
+                                    }
+                                  : { color: 'var(--ink)' }
+                              }
                             >
                               <span className="truncate">{mName}</span>
                               {isSelected && <Check className="w-3 h-3 shrink-0" />}
@@ -1010,7 +1106,7 @@ export default function RemoteInjectPage() {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Video / Post URLs (One per line)
               </label>
               <textarea
@@ -1019,12 +1115,13 @@ export default function RemoteInjectPage() {
                 value={urlsInput}
                 onChange={(e) => setUrlsInput(e.target.value)}
                 placeholder={'https://x.com/user/status/123456\nhttps://www.redgifs.com/watch/...\nhttps://example.com/video.mp4'}
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl p-2.5 text-xs font-mono text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30 modern-scroll"
+                className="w-full rounded-xl p-2.5 text-xs font-mono outline-none focus:border-[var(--cyan)] modern-scroll"
+                style={inputStyle}
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Custom Title (Optional — for single URL)
               </label>
               <input
@@ -1032,14 +1129,19 @@ export default function RemoteInjectPage() {
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder="Leave blank to auto-extract title..."
-                className="w-full bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-1.5 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             <button
               type="submit"
               disabled={isInjecting || selectedApiIds.length === 0 || !urlsInput.trim()}
-              className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto px-6 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              style={{
+                background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                color: '#0d0221',
+              }}
             >
               {isInjecting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1053,8 +1155,11 @@ export default function RemoteInjectPage() {
 
         {filteredGroups.length > 0 && (
           <div className="space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-              Injection Queue ({filteredGroups.length} video{filteredGroups.length > 1 ? 's' : ''})
+            <h2
+              className="font-orbitron text-xs font-bold uppercase tracking-wider"
+              style={{ color: 'var(--cyan)' }}
+            >
+              // Injection Queue ({filteredGroups.length} video{filteredGroups.length > 1 ? 's' : ''})
             </h2>
 
             <div className="max-h-[480px] overflow-y-auto modern-scroll space-y-3 pr-1">
@@ -1079,33 +1184,44 @@ export default function RemoteInjectPage() {
                 return (
                   <div
                     key={group.groupId}
-                    className="bg-white dark:bg-[#121826] border border-slate-200 dark:border-white/10 rounded-2xl p-3.5 space-y-3 shadow-xs"
+                    className="rounded-2xl p-3.5 space-y-3"
+                    style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-white/10">
+                    <div
+                      className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-2.5"
+                      style={{ borderBottom: '1px solid var(--line)' }}
+                    >
                       <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                        <p className="text-xs sm:text-sm font-bold truncate" style={{ color: 'var(--ink)' }}>
                           {displayTitle}
                         </p>
-                        <p className="text-[10px] font-mono text-slate-400 dark:text-zinc-500 truncate mt-0.5">
+                        <p className="text-[10px] font-mono truncate mt-0.5" style={{ color: 'var(--sub)' }}>
                           {group.sourceUrl}
                         </p>
-                        <p className="text-[10px] text-slate-500 dark:text-zinc-400 mt-1">
-                          Tags: <span className="font-semibold">{buildTagsWithSection(group.targetSection, group.extraTags)}</span>
-                          {group.customModel ? ` • Model: ${group.customModel}` : ''}
+                        <p className="text-[10px] mt-1" style={{ color: 'var(--sub)' }}>
+                          Tags:{' '}
+                          <span className="font-semibold" style={{ color: 'var(--cyan)' }}>
+                            {buildTagsWithSection(group.targetSection, group.extraTags)}
+                          </span>
+                          {group.customModel ? ` · Model: ${group.customModel}` : ''}
                         </p>
                       </div>
 
                       <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                        <div className="inline-flex bg-slate-100 dark:bg-[#161D2C] p-0.5 rounded-lg border border-slate-200 dark:border-white/10">
+                        <div
+                          className="inline-flex p-0.5 rounded-lg"
+                          style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+                        >
                           <button
                             type="button"
                             disabled={group.published}
                             onClick={() => handleUpdateGroupSection(group.groupId, 'gay')}
-                            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer disabled:cursor-default ${
+                            className="px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer disabled:cursor-default"
+                            style={
                               group.targetSection === 'gay'
-                                ? 'bg-[#EE6C4D] text-white'
-                                : 'text-slate-500 dark:text-zinc-400'
-                            }`}
+                                ? { background: 'var(--cyan)', color: '#0d0221' }
+                                : { color: 'var(--sub)' }
+                            }
                           >
                             gay
                           </button>
@@ -1113,11 +1229,12 @@ export default function RemoteInjectPage() {
                             type="button"
                             disabled={group.published}
                             onClick={() => handleUpdateGroupSection(group.groupId, 'straight')}
-                            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer disabled:cursor-default ${
+                            className="px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer disabled:cursor-default"
+                            style={
                               group.targetSection === 'straight'
-                                ? 'bg-sky-500 text-white'
-                                : 'text-slate-500 dark:text-zinc-400'
-                            }`}
+                                ? { background: 'var(--pink)', color: '#0d0221' }
+                                : { color: 'var(--sub)' }
+                            }
                           >
                             straight
                           </button>
@@ -1127,7 +1244,12 @@ export default function RemoteInjectPage() {
                           <button
                             type="button"
                             onClick={() => handleCloneToVidara(group)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/30 text-[11px] font-bold text-amber-800 dark:text-amber-300 transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                            style={{
+                              background: 'rgba(245, 158, 11, 0.14)',
+                              border: '1px solid rgba(245, 158, 11, 0.45)',
+                              color: '#fcd34d',
+                            }}
                             title="Clone to Vidara for clean Server 1 & thumbnail"
                           >
                             <Zap className="w-3 h-3" />
@@ -1141,11 +1263,19 @@ export default function RemoteInjectPage() {
                               type="button"
                               disabled={group.published || group.publishing || stillResolvingTransfers}
                               onClick={() => handlePublishGroup(group)}
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-orbitron text-[10.5px] font-bold transition cursor-pointer disabled:opacity-50"
+                              style={
                                 group.published
-                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
-                                  : 'bg-[#182238] dark:bg-[#EE6C4D] text-white hover:opacity-90'
-                              }`}
+                                  ? {
+                                      background: 'rgba(16, 185, 129, 0.16)',
+                                      border: '1px solid rgba(16, 185, 129, 0.45)',
+                                      color: '#6ee7b7',
+                                    }
+                                  : {
+                                      background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                                      color: '#0d0221',
+                                    }
+                              }
                             >
                               {group.publishing ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -1166,7 +1296,12 @@ export default function RemoteInjectPage() {
                                 type="button"
                                 disabled={group.publishing}
                                 onClick={() => handlePublishGroup(group)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-[11px] font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer hover:border-[var(--cyan)]"
+                                style={{
+                                  background: 'var(--bg)',
+                                  border: '1px solid var(--line)',
+                                  color: 'var(--ink)',
+                                }}
                                 title="Publish ready hosts now without waiting for pending transfer"
                               >
                                 Publish Ready
@@ -1181,22 +1316,37 @@ export default function RemoteInjectPage() {
                       {groupJobs.map((job) => (
                         <div
                           key={job.jobId}
-                          className="bg-slate-50 dark:bg-[#0D1119] border border-slate-200/80 dark:border-white/10 rounded-xl p-2.5 flex flex-col gap-1.5"
+                          className="rounded-xl p-2.5 flex flex-col gap-1.5"
+                          style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-white dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200">
-                                  {job.hostType === 'vidara' ? 'Server 1 • ' : job.hostType === 'byse' ? 'Server 2 • ' : ''}
+                                <span
+                                  className="font-orbitron text-[9px] font-bold uppercase px-1.5 py-0.5 rounded"
+                                  style={{
+                                    background: 'var(--card)',
+                                    border: '1px solid var(--line)',
+                                    color: 'var(--cyan)',
+                                  }}
+                                >
+                                  {job.hostType === 'vidara'
+                                    ? 'Server 1 · '
+                                    : job.hostType === 'byse'
+                                    ? 'Server 2 · '
+                                    : ''}
                                   {job.hostLabel}
                                 </span>
                                 {job.status === 'injecting' && (
-                                  <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 inline-flex items-center gap-1">
+                                  <span
+                                    className="text-[11px] font-semibold inline-flex items-center gap-1"
+                                    style={{ color: 'var(--cyan)' }}
+                                  >
                                     <Loader2 className="w-3 h-3 animate-spin" /> Uploading...
                                   </span>
                                 )}
                                 {job.status === 'processing' && (
-                                  <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
+                                  <span className="text-[11px] font-semibold text-amber-300 inline-flex items-center gap-1">
                                     <Loader2 className="w-3 h-3 animate-spin" />{' '}
                                     {isTransferCode(job.filecode)
                                       ? `Transferring (${job.hostStatusText || 'queued'})...`
@@ -1204,24 +1354,34 @@ export default function RemoteInjectPage() {
                                   </span>
                                 )}
                                 {job.status === 'ready' && (
-                                  <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                                  <span className="text-[11px] font-bold text-emerald-400 inline-flex items-center gap-1">
                                     <CheckCircle2 className="w-3.5 h-3.5" /> Ready!
                                   </span>
                                 )}
                                 {job.status === 'error' && (
-                                  <span className="text-[11px] font-bold text-red-600 dark:text-red-400 inline-flex items-center gap-1">
+                                  <span
+                                    className="text-[11px] font-bold inline-flex items-center gap-1"
+                                    style={{ color: 'var(--pink)' }}
+                                  >
                                     <AlertCircle className="w-3.5 h-3.5" /> {job.error}
                                   </span>
                                 )}
                               </div>
 
                               {job.embedUrl && (
-                                <p className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 truncate mt-1">
+                                <p className="text-[10px] font-mono truncate mt-1" style={{ color: 'var(--sub)' }}>
                                   {job.embedUrl}
                                 </p>
                               )}
                               {job.debugText && (
-                                <p className="text-[10px] font-mono text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-100 dark:border-red-900/50 rounded p-1.5 mt-1 break-all">
+                                <p
+                                  className="text-[10px] font-mono rounded p-1.5 mt-1 break-all"
+                                  style={{
+                                    background: 'rgba(255, 62, 200, 0.1)',
+                                    border: '1px solid var(--pink)',
+                                    color: 'var(--pink)',
+                                  }}
+                                >
                                   {job.debugText}
                                 </p>
                               )}
@@ -1232,7 +1392,12 @@ export default function RemoteInjectPage() {
                                 <button
                                   type="button"
                                   onClick={() => pollSingleJob(job)}
-                                  className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                                  className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)]"
+                                  style={{
+                                    background: 'var(--card)',
+                                    border: '1px solid var(--line)',
+                                    color: 'var(--ink)',
+                                  }}
                                   title="Force Check Status Now"
                                 >
                                   <RefreshCw className="w-3 h-3" />
@@ -1248,11 +1413,16 @@ export default function RemoteInjectPage() {
                                       setCopiedKey(job.jobId)
                                       setTimeout(() => setCopiedKey(null), 1500)
                                     }}
-                                    className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                                    className="p-1.5 rounded-lg cursor-pointer hover:border-[var(--cyan)]"
+                                    style={{
+                                      background: 'var(--card)',
+                                      border: '1px solid var(--line)',
+                                      color: 'var(--ink)',
+                                    }}
                                     title="Copy Embed URL"
                                   >
                                     {copiedKey === job.jobId ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
+                                      <Check className="w-3 h-3 text-emerald-400" />
                                     ) : (
                                       <Copy className="w-3 h-3" />
                                     )}
@@ -1261,7 +1431,12 @@ export default function RemoteInjectPage() {
                                     href={job.embedUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="p-1.5 rounded-lg bg-white dark:bg-[#161D2C] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200"
+                                    className="p-1.5 rounded-lg hover:border-[var(--cyan)]"
+                                    style={{
+                                      background: 'var(--card)',
+                                      border: '1px solid var(--line)',
+                                      color: 'var(--ink)',
+                                    }}
                                     title="Open Embed"
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -1272,10 +1447,16 @@ export default function RemoteInjectPage() {
                           </div>
 
                           {job.status === 'processing' && (
-                            <div className="w-full h-1 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
+                            <div
+                              className="w-full h-1.5 rounded-full overflow-hidden"
+                              style={{ background: 'var(--card)' }}
+                            >
                               <div
-                                className="h-full bg-[#EE6C4D] transition-all duration-500"
-                                style={{ width: `${Math.min(100, Math.max(8, job.progress || 8))}%` }}
+                                className="h-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.min(100, Math.max(8, job.progress || 8))}%`,
+                                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                                }}
                               />
                             </div>
                           )}
@@ -1291,35 +1472,55 @@ export default function RemoteInjectPage() {
       </main>
 
       {folderModalApi && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+        >
           <form
             onSubmit={handleCreateFolderSubmit}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            className="rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
+            <div
+              className="flex items-center justify-between pb-2.5"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create New Folder</h3>
-                <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+                <h3 className="font-orbitron text-xs font-bold" style={{ color: 'var(--cyan)' }}>
+                  // Create New Folder
+                </h3>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
                   Target: {folderModalApi.label} ({folderModalApi.host_type})
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setFolderModalApi(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {folderError && (
-              <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium">
+              <div
+                className="p-2.5 rounded-lg text-xs font-medium"
+                style={{
+                  background: 'rgba(255, 62, 200, 0.12)',
+                  border: '1px solid var(--pink)',
+                  color: 'var(--pink)',
+                }}
+              >
                 {folderError}
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Folder Name
               </label>
               <input
@@ -1329,7 +1530,8 @@ export default function RemoteInjectPage() {
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder="e.g. Asian Pack 2026"
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238]"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
@@ -1338,14 +1540,23 @@ export default function RemoteInjectPage() {
                 type="button"
                 onClick={() => setFolderModalApi(null)}
                 disabled={creatingFolder}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={creatingFolder || !newFolderName.trim()}
-                className="flex-1 py-2 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {creatingFolder ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />

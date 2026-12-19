@@ -153,7 +153,7 @@ function AdminHomeContent() {
     paginatedVideos.every((v) => selectedIds.includes(v.id))
 
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0E14] pb-20 transition-colors">
+    <div className="min-h-screen flex flex-col pb-24">
       <TopBar
         onOpenMenu={() => setIsMenuOpen(true)}
         searchQuery={searchQuery}
@@ -162,21 +162,114 @@ function AdminHomeContent() {
 
       <Sidebar isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
 
+      {/* Synthwave Hero Header */}
+      <div className="hero">
+        <div className="eyebrow">// ADMIN DASHBOARD</div>
+        <h1>Uploaded Videos ({filteredVideos.length})</h1>
+        <p>Page {safePage} of {totalPages} · Showing up to 100 transmissions per page.</p>
+        <div className="grid-floor" />
+      </div>
+
       <main className="max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 flex-1">
         {dbError && (
-          <div className="mb-4 p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 font-medium">
-            Supabase Error: {dbError}
+          <div
+            className="mb-4 p-3 rounded-xl text-xs font-mono"
+            style={{
+              background: 'var(--card)',
+              border: '1px solid var(--pink)',
+              color: 'var(--pink)',
+            }}
+          >
+            // SUPABASE ERROR: {dbError}
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div>
-            <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-              Uploaded Videos ({filteredVideos.length})
-            </h1>
-            <p className="text-[11px] text-slate-400 dark:text-zinc-500">
-              Page {safePage} of {totalPages} • Showing up to 100 per page
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          {/* Collection Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
+              style={
+                categoryFilter === 'all'
+                  ? {
+                      background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                      color: '#0d0221',
+                      fontWeight: 700,
+                    }
+                  : {
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
+            >
+              All ({videos.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('gay')}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
+              style={
+                categoryFilter === 'gay'
+                  ? {
+                      background: 'rgba(61, 243, 255, 0.16)',
+                      border: '1px solid var(--cyan)',
+                      color: 'var(--cyan)',
+                    }
+                  : {
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
+            >
+              Gay ({gayCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('straight')}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
+              style={
+                categoryFilter === 'straight'
+                  ? {
+                      background: 'rgba(255, 62, 200, 0.16)',
+                      border: '1px solid var(--pink)',
+                      color: 'var(--pink)',
+                    }
+                  : {
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
+            >
+              Straight ({straightCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('untagged')}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer"
+              style={
+                categoryFilter === 'untagged'
+                  ? {
+                      background: 'rgba(251, 191, 36, 0.16)',
+                      border: '1px solid #fbbf24',
+                      color: '#fbbf24',
+                    }
+                  : {
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--sub)',
+                    }
+              }
+            >
+              Untagged ({untaggedCount})
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -185,88 +278,64 @@ function AdminHomeContent() {
               disabled={loading}
               onClick={fetchVideos}
               title="Refresh Videos"
-              className="p-2 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-200 transition cursor-pointer disabled:opacity-50"
+              className="p-2 rounded-lg transition cursor-pointer disabled:opacity-50 hover:border-[var(--cyan)]"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+              }}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#EE6C4D]' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+                style={{ color: loading ? 'var(--cyan)' : 'var(--ink)' }}
+              />
             </button>
 
             <button
               type="button"
               onClick={toggleSelectPage}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer hover:border-[var(--cyan)]"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+              }}
             >
               {allOnPageSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[#EE6C4D]" />
+                <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--pink)' }} />
               ) : (
-                <Square className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+                <Square className="w-3.5 h-3.5" style={{ color: 'var(--sub)' }} />
               )}
               {allOnPageSelected ? 'Deselect Page' : 'Select All'}
             </button>
           </div>
         </div>
 
-        {/* Collection Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 mb-4">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('all')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition cursor-pointer ${
-              categoryFilter === 'all'
-                ? 'bg-[#182238] dark:bg-white text-white dark:text-[#0B0E14] border-transparent'
-                : 'bg-slate-50 dark:bg-[#161920] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-slate-300'
-            }`}
-          >
-            All ({videos.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('gay')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition cursor-pointer ${
-              categoryFilter === 'gay'
-                ? 'bg-[#EE6C4D] text-white border-[#EE6C4D]'
-                : 'bg-slate-50 dark:bg-[#161920] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-[#EE6C4D]'
-            }`}
-          >
-            Gay ({gayCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('straight')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition cursor-pointer ${
-              categoryFilter === 'straight'
-                ? 'bg-sky-500 text-white border-sky-500'
-                : 'bg-slate-50 dark:bg-[#161920] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-sky-500'
-            }`}
-          >
-            Straight ({straightCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('untagged')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition cursor-pointer ${
-              categoryFilter === 'untagged'
-                ? 'bg-amber-500 text-white border-amber-500'
-                : 'bg-slate-50 dark:bg-[#161920] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-amber-500'
-            }`}
-          >
-            Untagged ({untaggedCount})
-          </button>
-        </div>
-
         {loading ? (
           <div className="video-grid">
             {[...Array(8)].map((_, i) => (
-              <div key={i} className="flex flex-col gap-1.5">
-                <div className="aspect-video w-full rounded-md bg-slate-100 dark:bg-[#161920] animate-pulse" />
-                <div className="h-3.5 w-3/4 bg-slate-100 dark:bg-[#161920] rounded animate-pulse" />
-                <div className="h-3 w-1/2 bg-slate-100 dark:bg-[#161920] rounded animate-pulse" />
+              <div key={i} className="video-card animate-pulse">
+                <div className="video-thumb" />
+                <div className="video-meta">
+                  <div className="h-3.5 w-3/4 rounded mb-1.5" style={{ background: 'var(--line)' }} />
+                  <div className="h-2.5 w-1/2 rounded" style={{ background: 'var(--line)' }} />
+                </div>
               </div>
             ))}
           </div>
         ) : paginatedVideos.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-400 dark:text-zinc-500">
-            <SearchX className="w-10 h-10 mb-2 opacity-60" />
-            <p className="text-sm font-semibold text-slate-700 dark:text-zinc-300">No uploaded videos found.</p>
+          <div
+            className="flex flex-col items-center justify-center py-16 rounded-xl border"
+            style={{
+              background: 'var(--card)',
+              borderColor: 'var(--line)',
+              color: 'var(--sub)',
+            }}
+          >
+            <SearchX className="w-9 h-9 mb-2 opacity-60" style={{ color: 'var(--cyan)' }} />
+            <p className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              No uploaded videos found.
+            </p>
           </div>
         ) : (
           <div className="video-grid">
@@ -286,11 +355,15 @@ function AdminHomeContent() {
                         src={video.thumbnail_url}
                         alt={video.title}
                         className="video-thumb-img"
+                        loading="lazy"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-zinc-500 gap-1">
+                      <div
+                        className="w-full h-full flex flex-col items-center justify-center gap-1"
+                        style={{ color: 'var(--sub)' }}
+                      >
                         <Film className="w-5 h-5 opacity-60" />
-                        <span className="text-[10px]">Processing</span>
+                        <span className="text-[10px] font-mono">PROCESSING</span>
                       </div>
                     )}
 
@@ -302,20 +375,32 @@ function AdminHomeContent() {
                       <Check className="w-3 h-3 stroke-[3]" />
                     </div>
 
-                    <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                    <div className="absolute top-1.5 right-1.5 flex items-center gap-1 z-[2]">
                       <span
-                        className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-[4px] ${
+                        className="font-orbitron text-[8.5px] font-bold uppercase px-1.5 py-[2px] rounded"
+                        style={
                           cat === 'straight'
-                            ? 'bg-sky-600/90 text-white'
+                            ? {
+                                background: 'rgba(13, 2, 33, 0.85)',
+                                border: '1px solid var(--pink)',
+                                color: 'var(--pink)',
+                              }
                             : cat === 'gay'
-                            ? 'bg-[#EE6C4D]/90 text-white'
-                            : 'bg-amber-500/90 text-white'
-                        }`}
+                            ? {
+                                background: 'rgba(13, 2, 33, 0.85)',
+                                border: '1px solid var(--cyan)',
+                                color: 'var(--cyan)',
+                              }
+                            : {
+                                background: 'rgba(245, 158, 11, 0.9)',
+                                color: '#0d0221',
+                              }
+                        }
                       >
                         {cat === 'untagged' ? 'No Tag' : cat}
                       </span>
                       {video.is_bookmarked && (
-                        <span className="bg-emerald-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-[4px]">
+                        <span className="font-orbitron bg-emerald-500 text-[#0d0221] text-[8.5px] font-bold px-1.5 py-[2px] rounded">
                           BM
                         </span>
                       )}
@@ -325,14 +410,14 @@ function AdminHomeContent() {
                   </div>
 
                   <div className="video-meta">
-                    <h2 className="video-title group-hover:text-[#EE6C4D]">{video.title}</h2>
+                    <h2 className="video-title">{video.title}</h2>
                     <div className="video-subtext">
                       {video.model && (
                         <span className="video-model-pill">{video.model}</span>
                       )}
                       <span className="truncate">
-                        {formatCompactViews(video.views || 0)} views • {formatShortDate(video.created_at)}
-                        {video.tags ? ` • ${video.tags}` : ''}
+                        {formatCompactViews(video.views || 0)} views · {formatShortDate(video.created_at)}
+                        {video.tags ? ` · ${video.tags}` : ''}
                       </span>
                     </div>
                   </div>
@@ -343,29 +428,27 @@ function AdminHomeContent() {
         )}
 
         {filteredVideos.length > 0 && (
-          <div className="flex justify-center items-center gap-3 mt-8">
+          <div className="pagination mt-6">
             <button
               type="button"
               disabled={safePage <= 1}
               onClick={() => goToPage(safePage - 1)}
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-slate-100 dark:bg-[#161920] hover:bg-slate-200 dark:hover:bg-white/10 disabled:opacity-40 text-xs font-semibold text-slate-800 dark:text-zinc-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-3.5 h-3.5 mr-1" />
               Previous
             </button>
 
-            <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Page {safePage} / {totalPages}
+            <span className="pg active">
+              {safePage} / {totalPages}
             </span>
 
             <button
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => goToPage(safePage + 1)}
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-slate-100 dark:bg-[#161920] hover:bg-slate-200 dark:hover:bg-white/10 disabled:opacity-40 text-xs font-semibold text-slate-800 dark:text-zinc-200 border border-slate-200 dark:border-white/10 transition cursor-pointer"
             >
               Next Page
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-3.5 h-3.5 ml-1" />
             </button>
           </div>
         )}
@@ -373,15 +456,30 @@ function AdminHomeContent() {
 
       {selectedIds.length > 0 && (
         <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center">
-          <div className="bg-[#182238] dark:bg-[#121826] border border-transparent dark:border-white/15 text-white rounded-2xl shadow-2xl px-3.5 py-2.5 flex items-center gap-2 max-w-xl w-full justify-between">
+          <div
+            className="rounded-2xl shadow-2xl px-3.5 py-2.5 flex items-center gap-2 max-w-xl w-full justify-between backdrop-blur-md"
+            style={{
+              background: 'rgba(23, 10, 62, 0.94)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.2)',
+              color: 'var(--ink)',
+            }}
+          >
             <div className="flex items-center gap-2">
-              <span className="bg-[#EE6C4D] text-white text-xs font-extrabold px-2 py-0.5 rounded-md">
+              <span
+                className="font-orbitron text-xs font-extrabold px-2 py-0.5 rounded-md"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
+              >
                 {selectedIds.length}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
-                className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+                className="text-[11px] hover:text-[var(--cyan)] underline cursor-pointer"
+                style={{ color: 'var(--sub)' }}
               >
                 Clear
               </button>
@@ -393,7 +491,12 @@ function AdminHomeContent() {
                   type="button"
                   onClick={() => openActionModal('edit')}
                   title="Edit Video Details"
-                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                  className="p-2 rounded-lg transition cursor-pointer hover:border-[var(--cyan)]"
+                  style={{
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--cyan)',
+                  }}
                 >
                   <Edit3 className="w-4 h-4" />
                 </button>
@@ -402,7 +505,12 @@ function AdminHomeContent() {
                 type="button"
                 onClick={() => openActionModal('model')}
                 title="Tag to Model"
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                className="p-2 rounded-lg transition cursor-pointer hover:border-[var(--cyan)]"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 <UserPlus className="w-4 h-4" />
               </button>
@@ -410,7 +518,12 @@ function AdminHomeContent() {
                 type="button"
                 onClick={() => openActionModal('tags')}
                 title="Edit / Add Tags"
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                className="p-2 rounded-lg transition cursor-pointer hover:border-[var(--cyan)]"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 <Tag className="w-4 h-4" />
               </button>
@@ -418,7 +531,12 @@ function AdminHomeContent() {
                 type="button"
                 onClick={() => openActionModal('bookmark')}
                 title="Bookmark to MyVidster / X.com"
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                className="p-2 rounded-lg transition cursor-pointer hover:border-[var(--cyan)]"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 <Bookmark className="w-4 h-4" />
               </button>
@@ -426,14 +544,23 @@ function AdminHomeContent() {
                 type="button"
                 onClick={() => openActionModal('delete')}
                 title="Delete"
-                className="p-2 rounded-lg bg-red-500/80 hover:bg-red-600 text-white transition cursor-pointer"
+                className="p-2 rounded-lg transition cursor-pointer"
+                style={{
+                  background: 'rgba(239, 68, 68, 0.2)',
+                  border: '1px solid rgba(239, 68, 68, 0.5)',
+                  color: '#fca5a5',
+                }}
               >
                 <Trash2 className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => openActionModal('menu')}
-                className="ml-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 text-xs font-bold text-white cursor-pointer"
+                className="ml-1 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-orbitron text-[11px] font-bold cursor-pointer hover:brightness-110 transition"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 Actions
@@ -461,8 +588,11 @@ export default function AdminHomePage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-white dark:bg-[#0B0E14]">
-          <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-[#EE6C4D]" />
+        <div className="min-h-screen flex items-center justify-center bg-[#0d0221]">
+          <div
+            className="w-9 h-9 rounded-full border-2 border-t-transparent animate-spin"
+            style={{ borderColor: 'var(--cyan)', borderTopColor: 'transparent' }}
+          />
         </div>
       }
     >

@@ -1,13 +1,10 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { ThemeProvider } from "@/app/components/ThemeProvider";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-});
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: "GAYNly Admin",
@@ -20,9 +17,17 @@ export default function RootLayout({
   children: React.ReactNode;
 } > ) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
-      <body className="bg-white dark:bg-[#0B0E14] text-slate-900 dark:text-zinc-100 antialiased min-h-screen flex flex-col font-sans transition-colors duration-200">
-        <ThemeProvider>{children}</ThemeProvider>
+    <html lang="en" className="dark">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Rajdhani:wght@400;500;600;700&display=swap"
+        />
+      </head>
+      <body className="antialiased min-h-screen flex flex-col">
+        {children}
       </body>
     </html>
   );

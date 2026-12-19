@@ -881,15 +881,59 @@ export default function MultiActionModal({
     deadServers.length === serverStatuses.length
   const isRelayRunning = Boolean(relayJob && relayJob.status !== 'completed')
 
+  const inputStyle = {
+    background: 'var(--bg)',
+    border: '1px solid var(--line)',
+    color: 'var(--ink)',
+  }
+
+  const renderStatusStyle = (type: 'ok' | 'err' | 'info') => {
+    if (type === 'ok') {
+      return {
+        background: 'rgba(16, 185, 129, 0.12)',
+        borderColor: 'rgba(16, 185, 129, 0.45)',
+        color: '#6ee7b7',
+      }
+    }
+    if (type === 'info') {
+      return {
+        background: 'rgba(245, 158, 11, 0.12)',
+        borderColor: 'rgba(245, 158, 11, 0.45)',
+        color: '#fcd34d',
+      }
+    }
+    return {
+      background: 'rgba(255, 62, 200, 0.12)',
+      borderColor: 'var(--pink)',
+      color: 'var(--pink)',
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
-      <div className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto modern-scroll">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10 mb-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
+      style={{ background: 'rgba(6, 1, 18, 0.78)', backdropFilter: 'blur(4px)' }}
+    >
+      <div
+        className="rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col max-h-[88vh] overflow-y-auto modern-scroll"
+        style={{
+          background: 'var(--bg2)',
+          border: '1px solid var(--line)',
+          boxShadow: '0 0 36px rgba(61, 243, 255, 0.18)',
+        }}
+      >
+        <div
+          className="flex items-center justify-between pb-3 mb-4"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Bulk Actions ({modalVideos.length} selected)
+            <h3
+              className="font-orbitron text-xs font-bold uppercase tracking-wider"
+              style={{ color: 'var(--cyan)' }}
+            >
+              // Bulk Actions ({modalVideos.length} selected)
             </h3>
-            <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+            <p className="text-[11px] mt-0.5" style={{ color: 'var(--sub)' }}>
               {tab === 'menu' && 'Choose an action to apply'}
               {tab === 'edit' && 'Edit title, tags, links & check host status'}
               {tab === 'delete' && 'Confirm permanent deletion'}
@@ -902,7 +946,8 @@ export default function MultiActionModal({
             type="button"
             onClick={onClose}
             disabled={busy || startingRelay}
-            className="p-1 rounded-lg text-slate-400 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+            className="sidebar-close"
+            aria-label="Close Modal"
           >
             <X className="w-4 h-4" />
           </button>
@@ -910,13 +955,8 @@ export default function MultiActionModal({
 
         {statusMsg && tab !== 'edit' && (
           <div
-            className={`mb-3 p-2.5 rounded-lg border text-xs font-semibold ${
-              statusMsg.type === 'ok'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                : statusMsg.type === 'info'
-                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-                : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-            }`}
+            className="mb-3 p-2.5 rounded-xl border text-xs font-semibold"
+            style={renderStatusStyle(statusMsg.type)}
           >
             {statusMsg.text}
           </div>
@@ -929,14 +969,26 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={handleOpenEditTab}
-                className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
+                className="flex items-center gap-3 p-3 rounded-xl transition text-left cursor-pointer hover:border-[var(--cyan)]"
+                style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
               >
-                <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-[#161D2C] text-[#182238] dark:text-zinc-200 flex items-center justify-center shrink-0">
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'rgba(61, 243, 255, 0.12)',
+                    border: '1px solid rgba(61, 243, 255, 0.4)',
+                    color: 'var(--cyan)',
+                  }}
+                >
                   <Edit3 className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">Edit Video Details</p>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">Title, tags, URLs, thumbnail & host status</p>
+                  <p className="text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                    Edit Video Details
+                  </p>
+                  <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
+                    Title, tags, URLs, thumbnail &amp; host status
+                  </p>
                 </div>
               </button>
             )}
@@ -944,56 +996,106 @@ export default function MultiActionModal({
             <button
               type="button"
               onClick={() => setTab('model')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl transition text-left cursor-pointer hover:border-[var(--cyan)]"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
             >
-              <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <div
+                className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  background: 'rgba(59, 130, 246, 0.16)',
+                  border: '1px solid rgba(59, 130, 246, 0.4)',
+                  color: '#93c5fd',
+                }}
+              >
                 <UserPlus className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">Tag to a Model</p>
-                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Assign or create creator name</p>
+                <p className="text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                  Tag to a Model
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
+                  Assign or create creator name
+                </p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('tags')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#182238] dark:hover:border-white/30 hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl transition text-left cursor-pointer hover:border-[var(--cyan)]"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
             >
-              <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <div
+                className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  background: 'rgba(245, 158, 11, 0.16)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  color: '#fcd34d',
+                }}
+              >
                 <Tag className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">Edit / Add Tags</p>
-                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Set gay / straight or edit comma-separated tags</p>
+                <p className="text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                  Edit / Add Tags
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
+                  Set gay / straight or edit comma-separated tags
+                </p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('bookmark')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 hover:border-[#EE6C4D] hover:bg-slate-50 dark:hover:bg-white/5 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl transition text-left cursor-pointer hover:border-[var(--pink)]"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
             >
-              <div className="w-9 h-9 rounded-lg bg-orange-50 dark:bg-[#EE6C4D]/15 text-[#EE6C4D] flex items-center justify-center shrink-0">
+              <div
+                className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  background: 'rgba(255, 62, 200, 0.14)',
+                  border: '1px solid rgba(255, 62, 200, 0.45)',
+                  color: 'var(--pink)',
+                }}
+              >
                 <Bookmark className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">Bookmark to MyVidster / X.com</p>
-                <p className="text-[11px] text-slate-500 dark:text-zinc-400">Auto-queue or post link</p>
+                <p className="text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                  Bookmark to MyVidster / X.com
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>
+                  Auto-queue or post link
+                </p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('delete')}
-              className="flex items-center gap-3 p-3 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 hover:bg-red-50 dark:hover:bg-red-950/40 transition text-left cursor-pointer"
+              className="flex items-center gap-3 p-3 rounded-xl transition text-left cursor-pointer hover:brightness-110"
+              style={{
+                background: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+              }}
             >
-              <div className="w-9 h-9 rounded-lg bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+              <div
+                className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  background: 'rgba(239, 68, 68, 0.2)',
+                  color: '#fca5a5',
+                }}
+              >
                 <Trash2 className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-red-700 dark:text-red-400">Delete Selected Videos</p>
-                <p className="text-[11px] text-red-500 dark:text-red-400/80">Remove from Supabase database</p>
+                <p className="text-xs font-bold" style={{ color: '#fca5a5' }}>
+                  Delete Selected Videos
+                </p>
+                <p className="text-[11px]" style={{ color: 'rgba(252, 165, 165, 0.8)' }}>
+                  Remove from Supabase database
+                </p>
               </div>
             </button>
           </div>
@@ -1003,7 +1105,7 @@ export default function MultiActionModal({
         {tab === 'edit' && singleVideo && (
           <form onSubmit={handleSaveEditDetails} className="space-y-3">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Video Title
               </label>
               <input
@@ -1011,13 +1113,14 @@ export default function MultiActionModal({
                 required
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                   Model
                 </label>
                 <input
@@ -1025,34 +1128,53 @@ export default function MultiActionModal({
                   value={editModel}
                   onChange={(e) => setEditModel(e.target.value)}
                   placeholder="Creator name..."
-                  className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                  className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                   Quick Collection Tag
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setEditTags((prev) => toggleCategoryTagInCsv(prev, 'gay'))}
-                    className={`py-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                    className="py-2 rounded-xl text-[11px] font-bold transition cursor-pointer"
+                    style={
                       parseTagsList(editTags).some((t) => t.toLowerCase() === 'gay')
-                        ? 'bg-[#EE6C4D] text-white border-[#EE6C4D]'
-                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10'
-                    }`}
+                        ? {
+                            background: 'rgba(61, 243, 255, 0.16)',
+                            border: '1px solid var(--cyan)',
+                            color: 'var(--cyan)',
+                          }
+                        : {
+                            background: 'var(--card)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--sub)',
+                          }
+                    }
                   >
                     gay
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditTags((prev) => toggleCategoryTagInCsv(prev, 'straight'))}
-                    className={`py-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                    className="py-2 rounded-xl text-[11px] font-bold transition cursor-pointer"
+                    style={
                       parseTagsList(editTags).some((t) => ['straight', 'str8'].includes(t.toLowerCase()))
-                        ? 'bg-sky-500 text-white border-sky-500'
-                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-white/10'
-                    }`}
+                        ? {
+                            background: 'rgba(255, 62, 200, 0.16)',
+                            border: '1px solid var(--pink)',
+                            color: 'var(--pink)',
+                          }
+                        : {
+                            background: 'var(--card)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--sub)',
+                          }
+                    }
                   >
                     straight
                   </button>
@@ -1061,33 +1183,35 @@ export default function MultiActionModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                Tags <span className="font-normal text-slate-400">(comma-separated)</span>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                Tags <span className="font-normal" style={{ color: 'var(--sub)' }}>(comma-separated)</span>
               </label>
               <input
                 type="text"
                 value={editTags}
                 onChange={(e) => setEditTags(e.target.value)}
                 placeholder="gay, asian, bj"
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                Video Embed URL(s) <span className="font-normal text-slate-400">(comma-separated)</span>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
+                Video Embed URL(s) <span className="font-normal" style={{ color: 'var(--sub)' }}>(comma-separated)</span>
               </label>
               <textarea
                 rows={2}
                 value={editVideoUrl}
                 onChange={(e) => setEditVideoUrl(e.target.value)}
                 placeholder="https://vidara.so/e/..., https://bysejikuar.com/e/..."
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-2 text-[11px] font-mono outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Thumbnail Image URL
               </label>
               <input
@@ -1095,28 +1219,34 @@ export default function MultiActionModal({
                 value={editThumbUrl}
                 onChange={(e) => setEditThumbUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238] dark:focus:border-white/30"
+                className="w-full rounded-xl px-3 py-2 text-[11px] font-mono outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
               {editThumbUrl && (
                 <img
                   src={editThumbUrl}
                   alt="Thumbnail preview"
-                  className="mt-2 w-36 aspect-video object-cover rounded-md border border-slate-200 dark:border-white/10"
+                  className="mt-2 w-36 aspect-video object-cover rounded-lg"
+                  style={{ border: '1px solid var(--line)' }}
                 />
               )}
             </div>
 
             {/* Server Host Status + Two-Step Backup & GitHub Runner Relay */}
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121826] border border-slate-200 dark:border-white/10 space-y-2.5">
+            <div
+              className="p-3 rounded-xl space-y-2.5"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+            >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
-                  Server Host Status
+                <span className="font-orbitron text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--cyan)' }}>
+                  // Server Host Status
                 </span>
                 <button
                   type="button"
                   onClick={() => checkVideoServerStatuses(editVideoUrl)}
                   disabled={checkingStatus}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EE6C4D] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline cursor-pointer"
+                  style={{ color: 'var(--pink)' }}
                 >
                   <RefreshCw className={`w-3 h-3 ${checkingStatus ? 'animate-spin' : ''}`} />
                   {checkingStatus ? 'Checking...' : 'Check Status'}
@@ -1124,36 +1254,57 @@ export default function MultiActionModal({
               </div>
 
               {checkingStatus && serverStatuses.length === 0 ? (
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400 py-1">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <div className="flex items-center gap-2 text-[11px] py-1" style={{ color: 'var(--sub)' }}>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--cyan)' }} />
                   Checking host servers...
                 </div>
               ) : serverStatuses.length === 0 ? (
-                <p className="text-[11px] text-slate-400 dark:text-zinc-500">No valid server URLs found.</p>
+                <p className="text-[11px]" style={{ color: 'var(--sub)' }}>No valid server URLs found.</p>
               ) : (
                 <div className="space-y-1.5">
                   {serverStatuses.map((srv, idx) => (
                     <div
                       key={`${srv.url}-${idx}`}
-                      className="flex items-center justify-between gap-2 bg-white dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5"
+                      className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
+                      style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
                     >
                       <div className="min-w-0 flex items-center gap-1.5">
-                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 shrink-0">
+                        <span
+                          className="font-orbitron text-[8.5px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0"
+                          style={{
+                            background: 'var(--card)',
+                            border: '1px solid var(--line)',
+                            color: 'var(--ink)',
+                          }}
+                        >
                           {srv.hostType}
                         </span>
-                        <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 truncate">
+                        <span className="text-[10px] font-mono truncate" style={{ color: 'var(--sub)' }}>
                           {srv.filecode || srv.url}
                         </span>
                       </div>
 
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded shrink-0 border"
+                        style={
                           srv.active === true
-                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                            ? {
+                                background: 'rgba(16, 185, 129, 0.14)',
+                                borderColor: 'rgba(16, 185, 129, 0.45)',
+                                color: '#6ee7b7',
+                              }
                             : srv.active === false
-                            ? 'bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/30'
-                            : 'bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-white/10'
-                        }`}
+                            ? {
+                                background: 'rgba(255, 62, 200, 0.14)',
+                                borderColor: 'var(--pink)',
+                                color: 'var(--pink)',
+                              }
+                            : {
+                                background: 'var(--card)',
+                                borderColor: 'var(--line)',
+                                color: 'var(--sub)',
+                              }
+                        }
                       >
                         {srv.active === true ? (
                           <CheckCircle2 className="w-3 h-3" />
@@ -1168,9 +1319,9 @@ export default function MultiActionModal({
               )}
 
               {canManualRecover && (
-                <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2.5">
+                <div className="pt-2 space-y-2.5" style={{ borderTop: '1px solid var(--line)' }}>
                   <div>
-                    <p className="text-[10.5px] font-bold text-slate-600 dark:text-zinc-400 mb-1.5">
+                    <p className="text-[10.5px] font-bold mb-1.5" style={{ color: 'var(--sub)' }}>
                       Target Host (Remote Upload → Runner Fallback)
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -1185,11 +1336,20 @@ export default function MultiActionModal({
                               setSelectedTargetHost(opt.hostType)
                               setRecoveryMsg(null)
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold uppercase border transition cursor-pointer ${
+                            className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold uppercase transition cursor-pointer"
+                            style={
                               isSelected
-                                ? 'bg-[#EE6C4D] text-white border-[#EE6C4D] shadow-xs'
-                                : 'bg-white dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-[#EE6C4D]'
-                            }`}
+                                ? {
+                                    background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                                    color: '#0d0221',
+                                    border: '1px solid transparent',
+                                  }
+                                : {
+                                    background: 'var(--bg)',
+                                    color: 'var(--ink)',
+                                    border: '1px solid var(--line)',
+                                  }
+                            }
                           >
                             {opt.hostType}
                             <span className="ml-1 opacity-75 font-normal">
@@ -1206,20 +1366,28 @@ export default function MultiActionModal({
                       type="button"
                       disabled={startingRelay || isRelayRunning}
                       onClick={() => handleStartGitHubRelay(selectedTargetHost, false)}
-                      className="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      className="w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      style={{
+                        background: 'rgba(245, 158, 11, 0.14)',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                        color: '#fcd34d',
+                      }}
                     >
                       {startingRelay || isRelayRunning ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-[#EE6C4D]" />
+                        <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--cyan)' }} />
                       ) : (
-                        <UploadCloud className="w-4 h-4 text-[#EE6C4D]" />
+                        <UploadCloud className="w-4 h-4" />
                       )}
                       Backup / Relay ({recoverySource.hostType.toUpperCase()} → {selectedTargetHost.toUpperCase()})
                     </button>
                   )}
 
                   {/* Manual Direct Raw Link -> Step 1 Remote / Step 2 Runner */}
-                  <div className="p-2.5 rounded-xl border bg-white dark:bg-[#0D1119] border-slate-200 dark:border-white/10 space-y-2">
-                    <label className="block text-[10.5px] font-bold text-slate-700 dark:text-zinc-300">
+                  <div
+                    className="p-2.5 rounded-xl space-y-2"
+                    style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+                  >
+                    <label className="block text-[10.5px] font-bold" style={{ color: 'var(--ink)' }}>
                       Manual Raw Link (1DM) → {selectedTargetHost.toUpperCase()}
                     </label>
                     <div className="flex gap-1.5">
@@ -1228,13 +1396,22 @@ export default function MultiActionModal({
                         value={manualRawUrl}
                         onChange={(e) => setManualRawUrl(e.target.value)}
                         placeholder="https://.../video.mp4 or .m3u8"
-                        className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                        className="flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-mono outline-none focus:border-[var(--cyan)]"
+                        style={{
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--ink)',
+                        }}
                       />
                       <button
                         type="button"
                         disabled={startingRelay || isRelayRunning || !manualRawUrl.trim()}
                         onClick={() => handleStartGitHubRelay(selectedTargetHost, true)}
-                        className="px-3 py-1.5 rounded-lg bg-[#EE6C4D] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg disabled:opacity-40 text-[11px] font-bold shrink-0 cursor-pointer"
+                        style={{
+                          background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                          color: '#0d0221',
+                        }}
                       >
                         Relay
                       </button>
@@ -1246,13 +1423,8 @@ export default function MultiActionModal({
               {/* Inline Recovery Message */}
               {recoveryMsg && (
                 <div
-                  className={`p-2.5 rounded-lg border text-[11px] font-semibold ${
-                    recoveryMsg.type === 'ok'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                      : recoveryMsg.type === 'info'
-                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-                      : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-                  }`}
+                  className="p-2.5 rounded-lg border text-[11px] font-semibold"
+                  style={renderStatusStyle(recoveryMsg.type)}
                 >
                   {recoveryMsg.text}
                 </div>
@@ -1260,30 +1432,43 @@ export default function MultiActionModal({
 
               {/* Live GitHub Runner Status Card */}
               {relayJob && (
-                <div className="p-2.5 rounded-xl bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 space-y-1.5">
+                <div
+                  className="p-2.5 rounded-xl space-y-1.5"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+                >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-white/10 shrink-0">
+                      <span
+                        className="font-orbitron text-[8.5px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0"
+                        style={{
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--ink)',
+                        }}
+                      >
                         {relayJob.targetHost}
                       </span>
-                      <span className="text-[10.5px] font-semibold text-slate-700 dark:text-zinc-200 truncate">
+                      <span className="text-[10.5px] font-semibold truncate" style={{ color: 'var(--ink)' }}>
                         {relayJob.stepName}
                       </span>
                     </div>
 
                     {relayJob.status === 'completed' ? (
                       relayJob.conclusion === 'success' ? (
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-400 shrink-0">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Done
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-red-600 dark:text-red-400 shrink-0">
+                        <span
+                          className="inline-flex items-center gap-1 text-[10.5px] font-bold shrink-0"
+                          style={{ color: 'var(--pink)' }}
+                        >
                           <XCircle className="w-3.5 h-3.5" /> {relayJob.conclusion || 'Failed'}
                         </span>
                       )
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
-                        <Loader2 className="w-3 h-3 animate-spin" />
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 shrink-0">
+                        <Loader2 className="w-3 h-3 animate-spin" style={{ color: 'var(--cyan)' }} />
                         {relayJob.status === 'queued' ? 'Queued' : 'Running'}
                       </span>
                     )}
@@ -1294,7 +1479,8 @@ export default function MultiActionModal({
                       href={relayJob.htmlUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#EE6C4D] hover:underline"
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold hover:underline"
+                      style={{ color: 'var(--cyan)' }}
                     >
                       <ExternalLink className="w-3 h-3" />
                       View GitHub Actions Run Log
@@ -1308,7 +1494,12 @@ export default function MultiActionModal({
                   <button
                     type="button"
                     onClick={() => setTab('delete')}
-                    className="w-full py-2 px-3 rounded-xl bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.16)',
+                      border: '1px solid rgba(239, 68, 68, 0.5)',
+                      color: '#fca5a5',
+                    }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     All Servers Dead — Delete Video
@@ -1319,13 +1510,8 @@ export default function MultiActionModal({
 
             {statusMsg && (
               <div
-                className={`p-2.5 rounded-lg border text-xs font-semibold ${
-                  statusMsg.type === 'ok'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                    : statusMsg.type === 'info'
-                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-                    : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-                }`}
+                className="p-2.5 rounded-lg border text-xs font-semibold"
+                style={renderStatusStyle(statusMsg.type)}
               >
                 {statusMsg.text}
               </div>
@@ -1336,14 +1522,23 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setTab('menu')}
                 disabled={busy || startingRelay}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Back
               </button>
               <button
                 type="submit"
                 disabled={busy || startingRelay || !editTitle.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Save Changes
@@ -1355,9 +1550,15 @@ export default function MultiActionModal({
         {/* TAB 1: DELETE */}
         {tab === 'delete' && (
           <div className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-              <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
+            <div
+              className="p-3.5 rounded-xl flex items-start gap-2.5"
+              style={{
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+              }}
+            >
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-red-200 leading-relaxed">
                 Are you sure you want to delete <strong>{modalVideos.length}</strong> video(s)? This cannot be undone.
               </p>
             </div>
@@ -1366,7 +1567,12 @@ export default function MultiActionModal({
                 type="button"
                 onClick={() => setTab('menu')}
                 disabled={busy}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold hover:bg-slate-200 dark:hover:bg-white/10 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Back
               </button>
@@ -1387,7 +1593,7 @@ export default function MultiActionModal({
         {tab === 'model' && (
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 Model / Creator Name
               </label>
               <input
@@ -1395,26 +1601,39 @@ export default function MultiActionModal({
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
                 placeholder="Type model name..."
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
             {models.length > 0 && (
               <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto modern-scroll">
-                {models.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setModelInput(m.name)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition ${
-                      modelInput.trim().toLowerCase() === m.name.trim().toLowerCase()
-                        ? 'bg-[#800020] text-white border-[#800020]'
-                        : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10 hover:border-[#EE6C4D]'
-                    }`}
-                  >
-                    {m.name}
-                  </button>
-                ))}
+                {models.map((m) => {
+                  const selected = modelInput.trim().toLowerCase() === m.name.trim().toLowerCase()
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setModelInput(m.name)}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition"
+                      style={
+                        selected
+                          ? {
+                              background: 'rgba(255, 62, 200, 0.2)',
+                              border: '1px solid var(--pink)',
+                              color: 'var(--pink)',
+                            }
+                          : {
+                              background: 'var(--card)',
+                              border: '1px solid var(--line)',
+                              color: 'var(--ink)',
+                            }
+                      }
+                    >
+                      {m.name}
+                    </button>
+                  )
+                })}
               </div>
             )}
 
@@ -1422,7 +1641,12 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Back
               </button>
@@ -1430,7 +1654,11 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleAssignModel}
                 disabled={busy || !modelInput.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-[#182238] dark:bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="flex-1 py-2.5 rounded-xl font-orbitron text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy ? 'Saving...' : 'Save Model'}
               </button>
@@ -1443,7 +1671,10 @@ export default function MultiActionModal({
           <div className="space-y-3">
             {existingTagsAcrossSelected.length > 0 && (
               <div>
-                <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
+                <p
+                  className="font-orbitron text-[9.5px] font-bold uppercase tracking-wider mb-1.5"
+                  style={{ color: 'var(--sub)' }}
+                >
                   Existing Tags on Selected (tap to add)
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -1452,7 +1683,12 @@ export default function MultiActionModal({
                       key={existingTag}
                       type="button"
                       onClick={() => setTagsInput((prev) => appendTagToCsv(prev, existingTag))}
-                      className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-300 hover:border-[#EE6C4D] cursor-pointer"
+                      className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer hover:border-[var(--cyan)] hover:text-[var(--cyan)]"
+                      style={{
+                        background: 'var(--card)',
+                        border: '1px solid var(--line)',
+                        color: 'var(--ink)',
+                      }}
                     >
                       {existingTag}
                     </button>
@@ -1462,29 +1698,50 @@ export default function MultiActionModal({
             )}
 
             <div>
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1.5">
+              <p
+                className="font-orbitron text-[9.5px] font-bold uppercase tracking-wider mb-1.5"
+                style={{ color: 'var(--sub)' }}
+              >
                 Quick Collection Tag
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setTagsInput((prev) => toggleCategoryTagInCsv(prev, 'gay'))}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  className="py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                  style={
                     parseTagsList(tagsInput).some((t) => t.toLowerCase() === 'gay')
-                      ? 'bg-[#EE6C4D] text-white border-[#EE6C4D]'
-                      : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10'
-                  }`}
+                      ? {
+                          background: 'rgba(61, 243, 255, 0.16)',
+                          border: '1px solid var(--cyan)',
+                          color: 'var(--cyan)',
+                        }
+                      : {
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--sub)',
+                        }
+                  }
                 >
                   gay (GAYNly)
                 </button>
                 <button
                   type="button"
                   onClick={() => setTagsInput((prev) => toggleCategoryTagInCsv(prev, 'straight'))}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  className="py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                  style={
                     parseTagsList(tagsInput).some((t) => ['straight', 'str8'].includes(t.toLowerCase()))
-                      ? 'bg-sky-500 text-white border-sky-500'
-                      : 'bg-slate-50 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10'
-                  }`}
+                      ? {
+                          background: 'rgba(255, 62, 200, 0.16)',
+                          border: '1px solid var(--pink)',
+                          color: 'var(--pink)',
+                        }
+                      : {
+                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--sub)',
+                        }
+                  }
                 >
                   straight (STR8ers)
                 </button>
@@ -1492,26 +1749,31 @@ export default function MultiActionModal({
             </div>
 
             {modalVideos.length > 1 && (
-              <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
+              <div
+                className="grid grid-cols-2 p-1 rounded-xl gap-1"
+                style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+              >
                 <button
                   type="button"
                   onClick={() => setTagSaveMode('append')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  className="py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                  style={
                     tagSaveMode === 'append'
-                      ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-zinc-400'
-                  }`}
+                      ? { background: 'var(--card)', color: 'var(--cyan)' }
+                      : { color: 'var(--sub)' }
+                  }
                 >
                   Append Tags
                 </button>
                 <button
                   type="button"
                   onClick={() => setTagSaveMode('replace')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  className="py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                  style={
                     tagSaveMode === 'replace'
-                      ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-zinc-400'
-                  }`}
+                      ? { background: 'var(--card)', color: 'var(--cyan)' }
+                      : { color: 'var(--sub)' }
+                  }
                 >
                   Replace All Tags
                 </button>
@@ -1519,7 +1781,7 @@ export default function MultiActionModal({
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--ink)' }}>
                 {tagSaveMode === 'replace'
                   ? 'Tags (comma-separated, without #)'
                   : 'Tags to Append (comma-separated, without #)'}
@@ -1529,7 +1791,8 @@ export default function MultiActionModal({
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
                 placeholder="gay, asian, twink, hd"
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none focus:border-[#EE6C4D]"
+                className="w-full rounded-xl px-3 py-2 text-xs outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
             </div>
 
@@ -1537,7 +1800,12 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setTab('menu')}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Back
               </button>
@@ -1545,7 +1813,11 @@ export default function MultiActionModal({
                 type="button"
                 onClick={handleSaveTags}
                 disabled={busy || (tagSaveMode === 'append' && !tagsInput.trim())}
-                className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="flex-1 py-2.5 rounded-xl font-orbitron text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {busy ? 'Saving...' : tagSaveMode === 'replace' ? 'Save Tags' : 'Add Tags'}
               </button>
@@ -1556,33 +1828,38 @@ export default function MultiActionModal({
         {/* TAB 4: BOOKMARK */}
         {tab === 'bookmark' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 bg-slate-100 dark:bg-[#161D2C] p-1 rounded-xl gap-1">
+            <div
+              className="grid grid-cols-2 p-1 rounded-xl gap-1"
+              style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+            >
               <button
                 type="button"
                 onClick={() => setBookmarkPlatform('myvidster')}
-                className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className="py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                style={
                   bookmarkPlatform === 'myvidster'
-                    ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                    : 'text-slate-500 dark:text-zinc-400'
-                }`}
+                    ? { background: 'var(--card)', color: 'var(--cyan)' }
+                    : { color: 'var(--sub)' }
+                }
               >
                 MyVidster
               </button>
               <button
                 type="button"
                 onClick={() => setBookmarkPlatform('x')}
-                className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className="py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                style={
                   bookmarkPlatform === 'x'
-                    ? 'bg-white dark:bg-[#0D1119] text-[#182238] dark:text-white shadow-sm'
-                    : 'text-slate-500 dark:text-zinc-400'
-                }`}
+                    ? { background: 'var(--card)', color: 'var(--cyan)' }
+                    : { color: 'var(--sub)' }
+                }
               >
                 X.com (Twitter)
               </button>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                 Client Site Domain
               </label>
               <div className="flex gap-1.5">
@@ -1595,13 +1872,19 @@ export default function MultiActionModal({
                     setSiteUrl(nextVal)
                     setXTweetText(buildTweetText(modalVideos, nextVal))
                   }}
-                  className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-[#EE6C4D]"
+                  className="flex-1 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
                 <button
                   type="button"
                   onClick={handleSaveSiteUrl}
                   disabled={savingSiteUrl || !siteUrl.trim()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#182238] dark:bg-white/10 hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg hover:border-[var(--cyan)] disabled:opacity-40 text-[11px] font-bold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                  style={{
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--cyan)',
+                  }}
                   title="Save Client Site Domain"
                 >
                   {savingSiteUrl ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
@@ -1613,17 +1896,27 @@ export default function MultiActionModal({
             {bookmarkPlatform === 'myvidster' ? (
               <div className="space-y-2.5">
                 {mvAccounts.length === 0 ? (
-                  <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
+                  <p
+                    className="text-xs rounded-xl p-3"
+                    style={{
+                      background: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                      color: '#fcd34d',
+                    }}
+                  >
                     No MyVidster API credentials found. Add one in <strong>API Credentials</strong> first!
                   </p>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">Account</label>
+                      <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
+                        Account
+                      </label>
                       <select
                         value={selectedAccountId}
                         onChange={(e) => setSelectedAccountId(e.target.value)}
-                        className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
+                        className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        style={inputStyle}
                       >
                         {mvAccounts.map((acc) => (
                           <option key={acc.id} value={acc.id}>
@@ -1635,13 +1928,14 @@ export default function MultiActionModal({
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-bold text-slate-600 dark:text-zinc-400">
-                          Channel <span className="text-red-500">*</span>
+                        <label className="text-[11px] font-bold" style={{ color: 'var(--sub)' }}>
+                          Channel <span style={{ color: 'var(--pink)' }}>*</span>
                         </label>
                         <button
                           type="button"
                           onClick={() => setChannelModalOpen(true)}
-                          className="text-[11px] font-bold text-[#EE6C4D] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          className="text-[11px] font-bold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          style={{ color: 'var(--cyan)' }}
                         >
                           <Plus className="w-3 h-3" /> Add Channel URL
                         </button>
@@ -1651,7 +1945,8 @@ export default function MultiActionModal({
                         <select
                           value={selectedChannelId}
                           onChange={(e) => setSelectedChannelId(e.target.value)}
-                          className="flex-1 bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200 outline-none"
+                          className="flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none"
+                          style={inputStyle}
                         >
                           {mvChannels.length === 0 && (
                             <option value="">No channels yet — click &ldquo;+ Add Channel URL&rdquo;</option>
@@ -1667,7 +1962,12 @@ export default function MultiActionModal({
                           <button
                             type="button"
                             onClick={() => handleDeleteChannel(selectedChannelId)}
-                            className="p-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/30 cursor-pointer"
+                            className="p-1.5 rounded-lg cursor-pointer"
+                            style={{
+                              background: 'rgba(239, 68, 68, 0.16)',
+                              border: '1px solid rgba(239, 68, 68, 0.45)',
+                              color: '#fca5a5',
+                            }}
                             title="Delete Selected Channel"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1677,13 +1977,14 @@ export default function MultiActionModal({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                      <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                         Visibility (MyVidster)
                       </label>
                       <select
                         value={privacy}
                         onChange={(e) => setPrivacy(e.target.value as '2' | '0' | '1')}
-                        className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
+                        className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        style={inputStyle}
                       >
                         <option value="2">Adult Public (Recommended)</option>
                         <option value="0">Family-Friendly Public</option>
@@ -1692,7 +1993,14 @@ export default function MultiActionModal({
                     </div>
 
                     {mvProgress && (
-                      <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                      <div
+                        className="p-2.5 rounded-lg text-[11px] font-semibold"
+                        style={{
+                          background: 'rgba(61, 243, 255, 0.12)',
+                          border: '1px solid rgba(61, 243, 255, 0.45)',
+                          color: 'var(--cyan)',
+                        }}
+                      >
                         {mvProgress}
                       </div>
                     )}
@@ -1704,7 +2012,12 @@ export default function MultiActionModal({
                     type="button"
                     onClick={() => setTab('menu')}
                     disabled={busy}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--ink)',
+                    }}
                   >
                     Back
                   </button>
@@ -1712,7 +2025,11 @@ export default function MultiActionModal({
                     type="button"
                     onClick={handleMyVidsterQueue}
                     disabled={busy || mvAccounts.length === 0 || !selectedChannelId || !siteUrl.trim()}
-                    className="flex-1 py-2.5 rounded-xl bg-[#EE6C4D] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl hover:brightness-110 disabled:opacity-50 font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{
+                      background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                      color: '#0d0221',
+                    }}
                   >
                     {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
                     Start Bookmark
@@ -1725,13 +2042,19 @@ export default function MultiActionModal({
                   rows={5}
                   value={xTweetText}
                   onChange={(e) => setXTweetText(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-xl p-2.5 text-xs text-slate-800 dark:text-zinc-200 outline-none"
+                  className="w-full rounded-xl p-2.5 text-xs outline-none focus:border-[var(--cyan)]"
+                  style={inputStyle}
                 />
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setTab('menu')}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-zinc-300 text-xs font-bold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--line)',
+                      color: 'var(--ink)',
+                    }}
                   >
                     Back
                   </button>
@@ -1739,7 +2062,11 @@ export default function MultiActionModal({
                     type="button"
                     onClick={handlePostToX}
                     disabled={!siteUrl.trim()}
-                    className="flex-1 py-2.5 rounded-xl bg-black text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-white/10 disabled:opacity-50"
+                    className="flex-1 py-2.5 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    style={{
+                      background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                      color: '#0d0221',
+                    }}
                   >
                     <ExternalLink className="w-4 h-4" />
                     Post to X.com
@@ -1753,27 +2080,41 @@ export default function MultiActionModal({
 
       {/* ONE-STEP PASTE MYVIDSTER CHANNEL URL MODAL */}
       {channelModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(6, 1, 18, 0.8)' }}
+        >
           <form
             onSubmit={handleAddChannelByUrl}
-            className="bg-white dark:bg-[#0D1119] border border-slate-200 dark:border-white/10 rounded-2xl max-w-sm w-full p-4 space-y-3"
+            className="rounded-2xl max-w-sm w-full p-4 space-y-3"
+            style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--line)',
+              boxShadow: '0 0 28px rgba(61, 243, 255, 0.18)',
+            }}
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-white/10">
-              <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Link2 className="w-4 h-4 text-[#EE6C4D]" />
+            <div
+              className="flex items-center justify-between pb-2"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <h4
+                className="font-orbitron text-xs font-bold flex items-center gap-1.5"
+                style={{ color: 'var(--cyan)' }}
+              >
+                <Link2 className="w-4 h-4" />
                 Paste Channel Link
               </h4>
               <button
                 type="button"
                 onClick={() => setChannelModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="sidebar-close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--sub)' }}>
                 MyVidster Channel URL
               </label>
               <input
@@ -1783,9 +2124,10 @@ export default function MultiActionModal({
                 placeholder="https://www.myvidster.com/channel/4933155/Str8"
                 value={channelUrlInput}
                 onChange={(e) => setChannelUrlInput(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#161D2C] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-800 dark:text-zinc-200 outline-none focus:border-[#182238]"
+                className="w-full rounded-lg px-2.5 py-2 text-xs font-mono outline-none focus:border-[var(--cyan)]"
+                style={inputStyle}
               />
-              <p className="text-[10px] text-slate-400 dark:text-zinc-500 mt-1">
+              <p className="text-[10px] mt-1" style={{ color: 'var(--sub)' }}>
                 Auto-extracts the ID and Channel Name (e.g. &ldquo;Str8&rdquo;) and saves to Supabase.
               </p>
             </div>
@@ -1794,14 +2136,23 @@ export default function MultiActionModal({
               <button
                 type="button"
                 onClick={() => setChannelModalOpen(false)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] text-xs font-bold text-slate-700 dark:text-zinc-300 cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingChannel || !channelUrlInput.trim()}
-                className="flex-1 py-2 rounded-xl bg-[#EE6C4D] text-xs font-bold text-white flex items-center justify-center gap-1 cursor-pointer"
+                className="flex-1 py-2 rounded-xl font-orbitron text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                style={{
+                  background: 'linear-gradient(90deg, var(--cyan), var(--pink))',
+                  color: '#0d0221',
+                }}
               >
                 {savingChannel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                 Add Channel
